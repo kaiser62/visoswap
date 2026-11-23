@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from functools import lru_cache
 from pathlib import Path
 
@@ -32,7 +33,7 @@ class Settings(BaseSettings):
     # 21.2 at one thread, 34.1 against 30.1 at four. The cost is a one-off
     # engine load of roughly 20s, paid at bind time rather than on a frame.
     # "TensorRT" | "TensorRT-Engine" | "CUDA" | "CPU", as VisoMaster names them.
-    visomaster_provider: str = "CUDA"
+    visomaster_provider: str = "CoreML" if sys.platform == "darwin" else "CUDA"
 
     # Face selection. One face is swapped per video: the most prominent face
     # the classifier calls female, falling back to the largest face when it
@@ -138,7 +139,9 @@ class Settings(BaseSettings):
     @classmethod
     def _check_provider(cls, v: str) -> str:
         value = (v or "").upper().strip()
-        if value not in {"CUDA", "CPU"}:
+        if value == "COREML":
+            value = "CoreML"
+        if value not in {"CUDA", "CPU", "CoreML"}:
             raise ValueError(
                 f"unsupported provider {v!r}; TensorRT is refused because its relative cache path writes outside the project"
             )

@@ -1,0 +1,21 @@
+# VisoSwap engine runtime dependencies for Apple Silicon (macOS arm64).
+# Derived from requirements-engine.txt: CUDA/TensorRT wheels dropped, stock
+# PyPI torch (CPU + MPS) and onnxruntime (CoreML execution provider) used.
+numpy==1.26.4
+opencv-python==4.10.0.84
+scikit-image==0.21.0
+pillow==9.5.0
+onnx==1.16.1
+protobuf==4.23.2
+psutil==6.0.0
+onnxruntime==1.20.1
+packaging==24.1
+kornia
+torch==2.4.1
+torchvision==0.19.1
+tqdm
+ftfy
+regex
+numexpr
+onnxsim
+requests

@@ -25,3 +25,4 @@ tests/artifacts/
 tests/media/
 
 tools/.vmbench/
+model_assets_mac/

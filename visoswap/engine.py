@@ -73,7 +73,7 @@ GRAB_FORWARD_LIMIT = 96
 #: Providers that write nothing to disk. ``switch_providers_priority`` also
 #: accepts ``TensorRT`` and ``TensorRT-Engine``; both are refused here because
 #: their options carry relative cache paths -- see the module docstring.
-SAFE_PROVIDERS = ("CUDA", "CPU")
+SAFE_PROVIDERS = ("CUDA", "CPU", "CoreML")
 
 DEFAULT_PROVIDER = "CUDA"
 

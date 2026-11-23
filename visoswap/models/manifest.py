@@ -60,7 +60,7 @@ DEFAULT_SWAP_MODELS = frozenset({
 #: on an interpreter that may not carry the inference stack. The engine's
 #: ``SAFE_PROVIDERS`` and this tuple are the same contract; both must be flipped
 #: together if TensorRT is ever re-enabled.
-ACCEPTED_PROVIDERS = frozenset({"CUDA", "CPU"})
+ACCEPTED_PROVIDERS = frozenset({"CUDA", "CPU", "CoreML"})
 
 #: The file extension of a TensorRT engine cache. These are the only artifacts
 #: whose consuming provider is TensorRT rather than an accepted ONNX Runtime

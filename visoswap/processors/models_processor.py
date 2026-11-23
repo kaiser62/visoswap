@@ -3,6 +3,8 @@
 # This file was vendored into VisoSwap and may have been modified from upstream.
 # See NOTICE for vendoring provenance and LICENSE for the full GPLv3 text.
 
+import logging
+import sys
 import threading
 import os
 import subprocess as sp
@@ -148,6 +150,11 @@ class ModelsProcessor:
         super().__init__()
         self.context = context
         self.provider_name = 'TensorRT'
+        # Apple Silicon: there is no CUDA. ONNX Runtime's CoreML provider runs
+        # the graphs, and tensors stay on torch's CPU device because ORT IO
+        # binding needs raw host pointers (MPS buffers cannot be bound).
+        if sys.platform == "darwin":
+            device = "cpu"
         self.device = device
         self.model_lock = threading.RLock()  # Reentrant lock for model access
         self.trt_ep_options = {
@@ -223,17 +230,40 @@ class ModelsProcessor:
         self.lp_mask_crop = self.face_editors.lp_mask_crop
         self.lp_lip_array = self.face_editors.lp_lip_array
 
+    #: Models CoreML cannot run correctly: its static-output-shape check rejects
+    #: RetinaFace at any input size but 640x640, and the engine feeds it 512.
+    COREML_CPU_ONLY = frozenset({'RetinaFace'})
+
+    def _mac_model_path(self, model_name):
+        """A converted fp32 twin under ``model_assets_mac/``, if one exists.
+
+        Inswapper ships as fp16 weights behind Cast nodes; CoreML cannot place
+        those, so it runs ~12x slower than the fp32 conversion. See
+        ``tools/convert_models_mac.py``. The hashed originals are never touched.
+        """
+        if sys.platform != "darwin":
+            return None
+        from pathlib import Path
+        original = Path(self.models_path[model_name])
+        twin = original.parent.parent / "model_assets_mac" / original.name.replace(".fp16.onnx", ".fp32.onnx")
+        return str(twin) if twin.is_file() and twin != original else None
+
     def load_model(self, model_name, session_options=None):
         with self.model_lock:
+            model_path = self._mac_model_path(model_name) or self.models_path[model_name]
+            providers = self.providers
+            if self.provider_name == 'CoreML' and model_name in self.COREML_CPU_ONLY:
+                providers = ['CPUExecutionProvider']
             # QApplication.processEvents()
             # if not is_file_exists(self.models_path[model_name]):
             #     download_file(model_name, self.models_path[model_name], self.models_data[model_name]['hash'], self.models_data[model_name]['url'])
             if session_options is None:
-                model_instance = onnxruntime.InferenceSession(self.models_path[model_name], providers=self.providers)
+                model_instance = onnxruntime.InferenceSession(model_path, providers=providers)
             else:
-                model_instance = onnxruntime.InferenceSession(self.models_path[model_name], sess_options=session_options, providers=self.providers)
+                model_instance = onnxruntime.InferenceSession(model_path, sess_options=session_options, providers=providers)
 
             active_providers = model_instance.get_providers()
+            logging.getLogger(__name__).info("loaded model %s on %s", model_name, active_providers[0])
             if self.device == "cuda" and not any(p in active_providers for p in ("CUDAExecutionProvider", "TensorrtExecutionProvider")):
                 underlying_error = ""
                 try:
@@ -319,7 +349,17 @@ class ModelsProcessor:
         gc.collect()
 
     def switch_providers_priority(self, provider_name):
+        if sys.platform == "darwin" and provider_name in ("CUDA", "TensorRT", "TensorRT-Engine"):
+            # Stored settings (presets, DB) say "CUDA"; on a Mac that means
+            # "the best accelerator here".
+            provider_name = "CoreML"
         match provider_name:
+            case "CoreML":
+                providers = [
+                                ('CoreMLExecutionProvider', {'MLComputeUnits': 'ALL'}),
+                                'CPUExecutionProvider'
+                            ]
+                self.device = 'cpu'
             case "TensorRT" | "TensorRT-Engine":
                 providers = [
                                 ('TensorrtExecutionProvider', self.trt_ep_options),

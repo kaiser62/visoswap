@@ -58,7 +58,7 @@ class EngineFrameGenerator(FrameGenerator):
             finally:
                 connection.close()
             self._engine = Engine(
-                device="cuda",
+                device="cuda" if self.provider == "CUDA" else "cpu",
                 global_settings=global_settings,
                 project_settings=project_settings,
             )
@@ -69,7 +69,7 @@ class EngineFrameGenerator(FrameGenerator):
         return {"backend": self.name, "provider": self.provider, "providers": SAFE_PROVIDERS}
 
     async def validate(self) -> None:
-        if self.provider not in {"CUDA", "CPU"}:
+        if self.provider not in {"CUDA", "CPU", "CoreML"}:
             raise ValueError(f"unsupported provider {self.provider!r}; TensorRT is refused")
         face = self._project.get("source_face_path") if self._project else None
         if face and not Path(face).is_file():
