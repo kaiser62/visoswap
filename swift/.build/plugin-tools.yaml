@@ -1,0 +1,159 @@
+client:
+  name: basic
+  file-system: device-agnostic
+tools: {}
+targets:
+  "PackageStructure": ["<PackageStructure>"]
+  "VisoSwapCore-arm64-apple-macosx26.0-debug.module": ["<VisoSwapCore-arm64-apple-macosx26.0-debug.module>"]
+  "VisoSwapMac-arm64-apple-macosx26.0-debug.exe": ["<VisoSwapMac-arm64-apple-macosx26.0-debug.exe>"]
+  "VisoSwapMac-arm64-apple-macosx26.0-debug.module": ["<VisoSwapMac-arm64-apple-macosx26.0-debug.module>"]
+  "main": ["<VisoSwapCore-arm64-apple-macosx26.0-debug.module>","<VisoSwapMac-arm64-apple-macosx26.0-debug.exe>","<VisoSwapMac-arm64-apple-macosx26.0-debug.module>","<visoswap-smoke-arm64-apple-macosx26.0-debug.exe>","<visoswap-smoke-arm64-apple-macosx26.0-debug.module>"]
+  "test": ["<VisoSwapCore-arm64-apple-macosx26.0-debug.module>","<VisoSwapMac-arm64-apple-macosx26.0-debug.exe>","<VisoSwapMac-arm64-apple-macosx26.0-debug.module>","<visoswap-smoke-arm64-apple-macosx26.0-debug.exe>","<visoswap-smoke-arm64-apple-macosx26.0-debug.module>"]
+  "visoswap-smoke-arm64-apple-macosx26.0-debug.exe": ["<visoswap-smoke-arm64-apple-macosx26.0-debug.exe>"]
+  "visoswap-smoke-arm64-apple-macosx26.0-debug.module": ["<visoswap-smoke-arm64-apple-macosx26.0-debug.module>"]
+default: "main"
+nodes:
+  "/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapCore/":
+    is-directory-structure: true
+    content-exclusion-patterns: [".git",".build"]
+  "/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/":
+    is-directory-structure: true
+    content-exclusion-patterns: [".git",".build"]
+  "/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/visoswap-smoke/":
+    is-directory-structure: true
+    content-exclusion-patterns: [".git",".build"]
+  "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac":
+    is-mutated: true
+  "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/visoswap-smoke":
+    is-mutated: true
+commands:
+  "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapCore.build/sources":
+    tool: write-auxiliary-file
+    inputs: ["<sources-file-list>","/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapCore/APIClient.swift","/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapCore/FrameIndex.swift","/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapCore/Models.swift","/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapCore/ProjectSocket.swift"]
+    outputs: ["/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapCore.build/sources"]
+    description: "Write auxiliary file /Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapCore.build/sources"
+
+  "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac-entitlement.plist":
+    tool: write-auxiliary-file
+    inputs: ["<entitlement-plist>","<com.apple.security.get-task-allow>"]
+    outputs: ["/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac-entitlement.plist"]
+    description: "Write auxiliary file /Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac-entitlement.plist"
+
+  "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/sources":
+    tool: write-auxiliary-file
+    inputs: ["<sources-file-list>","/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/App.swift","/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/AppModel.swift","/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/FacesView.swift","/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/ImageCache.swift","/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/PlayerController.swift","/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/QueueView.swift","/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/RootView.swift","/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/SettingsView.swift","/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/StudioView.swift","/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/TakesView.swift"]
+    outputs: ["/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/sources"]
+    description: "Write auxiliary file /Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/sources"
+
+  "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.product/Objects.LinkFileList":
+    tool: write-auxiliary-file
+    inputs: ["<link-file-list>","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapCore.build/APIClient.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapCore.build/FrameIndex.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapCore.build/Models.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapCore.build/ProjectSocket.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/App.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/AppModel.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/FacesView.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/ImageCache.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/PlayerController.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/QueueView.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/RootView.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/SettingsView.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/StudioView.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/TakesView.swift.o"]
+    outputs: ["/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.product/Objects.LinkFileList"]
+    description: "Write auxiliary file /Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.product/Objects.LinkFileList"
+
+  "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/swift-version--1AB21518FC5DEDBE.txt":
+    tool: write-auxiliary-file
+    inputs: ["<swift-get-version>","/Library/Developer/CommandLineTools/usr/bin/swiftc"]
+    outputs: ["/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/swift-version--1AB21518FC5DEDBE.txt"]
+    always-out-of-date: "true"
+    description: "Write auxiliary file /Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/swift-version--1AB21518FC5DEDBE.txt"
+
+  "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/visoswap-smoke-entitlement.plist":
+    tool: write-auxiliary-file
+    inputs: ["<entitlement-plist>","<com.apple.security.get-task-allow>"]
+    outputs: ["/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/visoswap-smoke-entitlement.plist"]
+    description: "Write auxiliary file /Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/visoswap-smoke-entitlement.plist"
+
+  "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/visoswap-smoke.product/Objects.LinkFileList":
+    tool: write-auxiliary-file
+    inputs: ["<link-file-list>","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapCore.build/APIClient.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapCore.build/FrameIndex.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapCore.build/Models.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapCore.build/ProjectSocket.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/visoswap_smoke.build/main.swift.o"]
+    outputs: ["/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/visoswap-smoke.product/Objects.LinkFileList"]
+    description: "Write auxiliary file /Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/visoswap-smoke.product/Objects.LinkFileList"
+
+  "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/visoswap_smoke.build/sources":
+    tool: write-auxiliary-file
+    inputs: ["<sources-file-list>","/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/visoswap-smoke/main.swift"]
+    outputs: ["/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/visoswap_smoke.build/sources"]
+    description: "Write auxiliary file /Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/visoswap_smoke.build/sources"
+
+  "<VisoSwapCore-arm64-apple-macosx26.0-debug.module>":
+    tool: phony
+    inputs: ["/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapCore.build/APIClient.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapCore.build/FrameIndex.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapCore.build/Models.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapCore.build/ProjectSocket.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/Modules/VisoSwapCore.swiftmodule"]
+    outputs: ["<VisoSwapCore-arm64-apple-macosx26.0-debug.module>"]
+
+  "<VisoSwapMac-arm64-apple-macosx26.0-debug.exe>":
+    tool: phony
+    inputs: ["<VisoSwapMac-arm64-apple-macosx26.0-debug.exe-CodeSigning>"]
+    outputs: ["<VisoSwapMac-arm64-apple-macosx26.0-debug.exe>"]
+
+  "<VisoSwapMac-arm64-apple-macosx26.0-debug.module>":
+    tool: phony
+    inputs: ["/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/App.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/AppModel.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/FacesView.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/ImageCache.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/PlayerController.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/QueueView.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/RootView.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/SettingsView.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/StudioView.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/TakesView.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/Modules/VisoSwapMac.swiftmodule"]
+    outputs: ["<VisoSwapMac-arm64-apple-macosx26.0-debug.module>"]
+
+  "<visoswap-smoke-arm64-apple-macosx26.0-debug.exe>":
+    tool: phony
+    inputs: ["<visoswap-smoke-arm64-apple-macosx26.0-debug.exe-CodeSigning>"]
+    outputs: ["<visoswap-smoke-arm64-apple-macosx26.0-debug.exe>"]
+
+  "<visoswap-smoke-arm64-apple-macosx26.0-debug.module>":
+    tool: phony
+    inputs: ["/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/visoswap_smoke.build/main.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/Modules/visoswap_smoke.swiftmodule"]
+    outputs: ["<visoswap-smoke-arm64-apple-macosx26.0-debug.module>"]
+
+  "C.VisoSwapCore-arm64-apple-macosx26.0-debug.module":
+    tool: shell
+    inputs: ["/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapCore/APIClient.swift","/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapCore/FrameIndex.swift","/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapCore/Models.swift","/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapCore/ProjectSocket.swift","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/swift-version--1AB21518FC5DEDBE.txt","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapCore.build/sources"]
+    outputs: ["/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapCore.build/APIClient.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapCore.build/FrameIndex.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapCore.build/Models.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapCore.build/ProjectSocket.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/Modules/VisoSwapCore.swiftmodule"]
+    description: "Compiling Swift Module 'VisoSwapCore' (4 sources)"
+    args: ["/Library/Developer/CommandLineTools/usr/bin/swiftc","-module-name","VisoSwapCore","-emit-dependencies","-emit-module","-emit-module-path","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/Modules/VisoSwapCore.swiftmodule","-output-file-map","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapCore.build/output-file-map.json","-parse-as-library","-incremental","-c","@/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapCore.build/sources","-I","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/Modules","-target","arm64-apple-macosx13.0","-incremental","-enable-batch-mode","-serialize-diagnostics","-index-store-path","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/index/store","-Onone","-enable-testing","-j10","-DSWIFT_PACKAGE","-DDEBUG","-DSWIFT_MODULE_RESOURCE_BUNDLE_UNAVAILABLE","-module-cache-path","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/ModuleCache","-parseable-output","-parse-as-library","-emit-objc-header","-emit-objc-header-path","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapCore.build/include/VisoSwapCore-Swift.h","-swift-version","5","-I","/Library/Developer/CommandLineTools/Library/Developer/Frameworks","-L","/Library/Developer/CommandLineTools/Library/Developer/Frameworks","-plugin-path","/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing","-sdk","/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk","-g","-Xcc","-isysroot","-Xcc","/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk","-Xcc","-fPIC","-Xcc","-g","-package-name","swift"]
+
+  "C.VisoSwapMac-arm64-apple-macosx26.0-debug.exe":
+    tool: shell
+    inputs: ["/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapCore.build/APIClient.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapCore.build/FrameIndex.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapCore.build/Models.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapCore.build/ProjectSocket.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/App.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/AppModel.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/FacesView.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/ImageCache.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/PlayerController.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/QueueView.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/RootView.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/SettingsView.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/StudioView.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/TakesView.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.product/Objects.LinkFileList"]
+    outputs: ["/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac"]
+    description: "Linking ./.build/arm64-apple-macosx/debug/VisoSwapMac"
+    args: ["/Library/Developer/CommandLineTools/usr/bin/swiftc","-L","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug","-o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac","-module-name","VisoSwapMac","-Xlinker","-no_warn_duplicate_libraries","-emit-executable","-Xlinker","-alias","-Xlinker","_VisoSwapMac_main","-Xlinker","_main","-Xlinker","-rpath","-Xlinker","@loader_path","@/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.product/Objects.LinkFileList","-target","arm64-apple-macosx13.0","-Xlinker","-add_ast_path","-Xlinker","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/Modules/VisoSwapCore.swiftmodule","-Xlinker","-add_ast_path","-Xlinker","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/Modules/VisoSwapMac.swiftmodule","-I","/Library/Developer/CommandLineTools/Library/Developer/Frameworks","-L","/Library/Developer/CommandLineTools/Library/Developer/Frameworks","-plugin-path","/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing","-sdk","/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk","-g"]
+
+  "C.VisoSwapMac-arm64-apple-macosx26.0-debug.exe-entitlements":
+    tool: shell
+    inputs: ["/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac-entitlement.plist"]
+    outputs: ["<VisoSwapMac-arm64-apple-macosx26.0-debug.exe-CodeSigning>"]
+    description: "Applying debug entitlements to ./.build/arm64-apple-macosx/debug/VisoSwapMac"
+    args: ["codesign","--force","--sign","-","--entitlements","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac-entitlement.plist","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac"]
+
+  "C.VisoSwapMac-arm64-apple-macosx26.0-debug.module":
+    tool: shell
+    inputs: ["/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/App.swift","/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/AppModel.swift","/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/FacesView.swift","/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/ImageCache.swift","/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/PlayerController.swift","/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/QueueView.swift","/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/RootView.swift","/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/SettingsView.swift","/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/StudioView.swift","/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/TakesView.swift","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/swift-version--1AB21518FC5DEDBE.txt","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/Modules/VisoSwapCore.swiftmodule","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/sources"]
+    outputs: ["/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/App.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/AppModel.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/FacesView.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/ImageCache.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/PlayerController.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/QueueView.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/RootView.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/SettingsView.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/StudioView.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/TakesView.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/Modules/VisoSwapMac.swiftmodule"]
+    description: "Compiling Swift Module 'VisoSwapMac' (10 sources)"
+    args: ["/Library/Developer/CommandLineTools/usr/bin/swiftc","-module-name","VisoSwapMac","-emit-dependencies","-emit-module","-emit-module-path","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/Modules/VisoSwapMac.swiftmodule","-output-file-map","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/output-file-map.json","-incremental","-c","@/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/sources","-I","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/Modules","-target","arm64-apple-macosx13.0","-incremental","-enable-batch-mode","-serialize-diagnostics","-index-store-path","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/index/store","-Onone","-enable-testing","-j10","-DSWIFT_PACKAGE","-DDEBUG","-DSWIFT_MODULE_RESOURCE_BUNDLE_UNAVAILABLE","-module-cache-path","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/ModuleCache","-parseable-output","-Xfrontend","-entry-point-function-name","-Xfrontend","VisoSwapMac_main","-swift-version","5","-I","/Library/Developer/CommandLineTools/Library/Developer/Frameworks","-L","/Library/Developer/CommandLineTools/Library/Developer/Frameworks","-plugin-path","/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing","-sdk","/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk","-g","-Xcc","-isysroot","-Xcc","/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk","-Xcc","-fPIC","-Xcc","-g","-package-name","swift"]
+
+  "C.visoswap-smoke-arm64-apple-macosx26.0-debug.exe":
+    tool: shell
+    inputs: ["/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapCore.build/APIClient.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapCore.build/FrameIndex.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapCore.build/Models.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapCore.build/ProjectSocket.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/visoswap_smoke.build/main.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/visoswap-smoke.product/Objects.LinkFileList"]
+    outputs: ["/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/visoswap-smoke"]
+    description: "Linking ./.build/arm64-apple-macosx/debug/visoswap-smoke"
+    args: ["/Library/Developer/CommandLineTools/usr/bin/swiftc","-L","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug","-o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/visoswap-smoke","-module-name","visoswap_smoke","-Xlinker","-no_warn_duplicate_libraries","-emit-executable","-Xlinker","-alias","-Xlinker","_visoswap_smoke_main","-Xlinker","_main","-Xlinker","-rpath","-Xlinker","@loader_path","@/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/visoswap-smoke.product/Objects.LinkFileList","-target","arm64-apple-macosx13.0","-Xlinker","-add_ast_path","-Xlinker","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/Modules/VisoSwapCore.swiftmodule","-Xlinker","-add_ast_path","-Xlinker","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/Modules/visoswap_smoke.swiftmodule","-I","/Library/Developer/CommandLineTools/Library/Developer/Frameworks","-L","/Library/Developer/CommandLineTools/Library/Developer/Frameworks","-plugin-path","/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing","-sdk","/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk","-g"]
+
+  "C.visoswap-smoke-arm64-apple-macosx26.0-debug.exe-entitlements":
+    tool: shell
+    inputs: ["/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/visoswap-smoke","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/visoswap-smoke-entitlement.plist"]
+    outputs: ["<visoswap-smoke-arm64-apple-macosx26.0-debug.exe-CodeSigning>"]
+    description: "Applying debug entitlements to ./.build/arm64-apple-macosx/debug/visoswap-smoke"
+    args: ["codesign","--force","--sign","-","--entitlements","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/visoswap-smoke-entitlement.plist","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/visoswap-smoke"]
+
+  "C.visoswap-smoke-arm64-apple-macosx26.0-debug.module":
+    tool: shell
+    inputs: ["/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/visoswap-smoke/main.swift","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/swift-version--1AB21518FC5DEDBE.txt","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/Modules/VisoSwapCore.swiftmodule","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/visoswap_smoke.build/sources"]
+    outputs: ["/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/visoswap_smoke.build/main.swift.o","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/Modules/visoswap_smoke.swiftmodule"]
+    description: "Compiling Swift Module 'visoswap_smoke' (1 sources)"
+    args: ["/Library/Developer/CommandLineTools/usr/bin/swiftc","-module-name","visoswap_smoke","-emit-dependencies","-emit-module","-emit-module-path","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/Modules/visoswap_smoke.swiftmodule","-output-file-map","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/visoswap_smoke.build/output-file-map.json","-incremental","-c","@/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/visoswap_smoke.build/sources","-I","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/Modules","-target","arm64-apple-macosx13.0","-incremental","-enable-batch-mode","-serialize-diagnostics","-index-store-path","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/index/store","-Onone","-enable-testing","-j10","-DSWIFT_PACKAGE","-DDEBUG","-DSWIFT_MODULE_RESOURCE_BUNDLE_UNAVAILABLE","-module-cache-path","/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/ModuleCache","-parseable-output","-Xfrontend","-entry-point-function-name","-Xfrontend","visoswap_smoke_main","-swift-version","5","-I","/Library/Developer/CommandLineTools/Library/Developer/Frameworks","-L","/Library/Developer/CommandLineTools/Library/Developer/Frameworks","-plugin-path","/Library/Developer/CommandLineTools/usr/lib/swift/host/plugins/testing","-sdk","/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk","-g","-Xcc","-isysroot","-Xcc","/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk","-Xcc","-fPIC","-Xcc","-g","-package-name","swift"]
+
+  "PackageStructure":
+    tool: package-structure-tool
+    inputs: ["/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapCore/","/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/","/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/visoswap-smoke/","/Users/arthoroy/Desktop/Dev/visoswap/swift/Package.swift","/Users/arthoroy/Desktop/Dev/visoswap/swift/Package.resolved"]
+    outputs: ["<PackageStructure>"]
+    description: "Planning build"
+    allow-missing-inputs: true
+

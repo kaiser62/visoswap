@@ -1,0 +1,75 @@
+{
+  "": {
+    "swift-dependencies": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/master.swiftdeps"
+  },
+  "/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/App.swift": {
+    "dependencies": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/App.d",
+    "object": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/App.swift.o",
+    "swiftmodule": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/App~partial.swiftmodule",
+    "swift-dependencies": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/App.swiftdeps",
+    "diagnostics": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/App.dia"
+  },
+  "/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/AppModel.swift": {
+    "dependencies": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/AppModel.d",
+    "object": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/AppModel.swift.o",
+    "swiftmodule": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/AppModel~partial.swiftmodule",
+    "swift-dependencies": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/AppModel.swiftdeps",
+    "diagnostics": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/AppModel.dia"
+  },
+  "/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/FacesView.swift": {
+    "dependencies": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/FacesView.d",
+    "object": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/FacesView.swift.o",
+    "swiftmodule": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/FacesView~partial.swiftmodule",
+    "swift-dependencies": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/FacesView.swiftdeps",
+    "diagnostics": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/FacesView.dia"
+  },
+  "/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/ImageCache.swift": {
+    "dependencies": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/ImageCache.d",
+    "object": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/ImageCache.swift.o",
+    "swiftmodule": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/ImageCache~partial.swiftmodule",
+    "swift-dependencies": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/ImageCache.swiftdeps",
+    "diagnostics": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/ImageCache.dia"
+  },
+  "/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/PlayerController.swift": {
+    "dependencies": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/PlayerController.d",
+    "object": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/PlayerController.swift.o",
+    "swiftmodule": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/PlayerController~partial.swiftmodule",
+    "swift-dependencies": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/PlayerController.swiftdeps",
+    "diagnostics": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/PlayerController.dia"
+  },
+  "/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/QueueView.swift": {
+    "dependencies": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/QueueView.d",
+    "object": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/QueueView.swift.o",
+    "swiftmodule": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/QueueView~partial.swiftmodule",
+    "swift-dependencies": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/QueueView.swiftdeps",
+    "diagnostics": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/QueueView.dia"
+  },
+  "/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/RootView.swift": {
+    "dependencies": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/RootView.d",
+    "object": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/RootView.swift.o",
+    "swiftmodule": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/RootView~partial.swiftmodule",
+    "swift-dependencies": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/RootView.swiftdeps",
+    "diagnostics": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/RootView.dia"
+  },
+  "/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/SettingsView.swift": {
+    "dependencies": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/SettingsView.d",
+    "object": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/SettingsView.swift.o",
+    "swiftmodule": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/SettingsView~partial.swiftmodule",
+    "swift-dependencies": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/SettingsView.swiftdeps",
+    "diagnostics": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/SettingsView.dia"
+  },
+  "/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/StudioView.swift": {
+    "dependencies": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/StudioView.d",
+    "object": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/StudioView.swift.o",
+    "swiftmodule": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/StudioView~partial.swiftmodule",
+    "swift-dependencies": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/StudioView.swiftdeps",
+    "diagnostics": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/StudioView.dia"
+  },
+  "/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/VisoSwapMac/TakesView.swift": {
+    "dependencies": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/TakesView.d",
+    "object": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/TakesView.swift.o",
+    "swiftmodule": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/TakesView~partial.swiftmodule",
+    "swift-dependencies": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/TakesView.swiftdeps",
+    "diagnostics": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/VisoSwapMac.build/TakesView.dia"
+  }
+}

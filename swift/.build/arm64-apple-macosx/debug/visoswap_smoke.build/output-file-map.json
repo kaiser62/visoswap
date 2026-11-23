@@ -1,0 +1,12 @@
+{
+  "": {
+    "swift-dependencies": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/visoswap_smoke.build/master.swiftdeps"
+  },
+  "/Users/arthoroy/Desktop/Dev/visoswap/swift/Sources/visoswap-smoke/main.swift": {
+    "dependencies": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/visoswap_smoke.build/main.d",
+    "object": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/visoswap_smoke.build/main.swift.o",
+    "swiftmodule": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/visoswap_smoke.build/main~partial.swiftmodule",
+    "swift-dependencies": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/visoswap_smoke.build/main.swiftdeps",
+    "diagnostics": "/Users/arthoroy/Desktop/Dev/visoswap/swift/.build/arm64-apple-macosx/debug/visoswap_smoke.build/main.dia"
+  }
+}
