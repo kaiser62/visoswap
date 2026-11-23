@@ -232,7 +232,7 @@ class ModelsProcessor:
 
     #: Models CoreML cannot run correctly: its static-output-shape check rejects
     #: RetinaFace at any input size but 640x640, and the engine feeds it 512.
-    COREML_CPU_ONLY = frozenset({'RetinaFace'})
+    COREML_CPU_ONLY = frozenset()
 
     def _mac_model_path(self, model_name):
         """A converted fp32 twin under ``model_assets_mac/``, if one exists.
