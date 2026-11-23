@@ -3,6 +3,7 @@
 # This file was vendored into VisoSwap and may have been modified from upstream.
 # See NOTICE for vendoring provenance and LICENSE for the full GPLv3 text.
 
+from visoswap.processors.face_detectors import DETECT_INPUT_SIZE
 import traceback
 from typing import TYPE_CHECKING
 import threading
@@ -129,7 +130,7 @@ class FrameWorker(threading.Thread):
             # force to use from_points in landmark detector when edit face is enabled.
             from_points = True
 
-        bboxes, kpss_5, kpss = self.models_processor.run_detect(img, control['DetectorModelSelection'], max_num=control['MaxFacesToDetectSlider'], score=control['DetectorScoreSlider']/100.0, input_size=(512, 512), use_landmark_detection=use_landmark_detection, landmark_detect_mode=landmark_detect_mode, landmark_score=control["LandmarkDetectScoreSlider"]/100.0, from_points=from_points, rotation_angles=[0] if not control["AutoRotationToggle"] else [0, 90, 180, 270])
+        bboxes, kpss_5, kpss = self.models_processor.run_detect(img, control['DetectorModelSelection'], max_num=control['MaxFacesToDetectSlider'], score=control['DetectorScoreSlider']/100.0, input_size=(DETECT_INPUT_SIZE, DETECT_INPUT_SIZE), use_landmark_detection=use_landmark_detection, landmark_detect_mode=landmark_detect_mode, landmark_score=control["LandmarkDetectScoreSlider"]/100.0, from_points=from_points, rotation_angles=[0] if not control["AutoRotationToggle"] else [0, 90, 180, 270])
         
         det_faces_data = []
         if len(kpss_5)>0:

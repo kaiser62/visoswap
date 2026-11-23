@@ -14,6 +14,14 @@ if TYPE_CHECKING:
 
 from visoswap.processors.utils import faceutil
 
+import sys as _sys
+
+#: Square letterbox size fed to the detector. CoreML only accepts RetinaFace at
+#: 640 (its static-output-shape check rejects other sizes), and 640 on CoreML is
+#: ~4x faster than 512 on CPU; elsewhere keep the upstream 512.
+DETECT_INPUT_SIZE = 640 if _sys.platform == "darwin" else 512
+
+
 class FaceDetectors:
     def __init__(self, models_processor: 'ModelsProcessor'):
         self.models_processor = models_processor

@@ -19,7 +19,7 @@ final class PlayerController: ObservableObject {
     private var loadedURL: URL?
     private var lastReport = Date.distantPast
     private var scrubbing = false
-    private let prefetchCount = 3
+    private let prefetchCount = 24
     private let reportInterval: TimeInterval = 0.5
 
     init() {

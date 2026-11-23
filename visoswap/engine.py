@@ -31,6 +31,7 @@ revisit it by making the cache path absolute first.
 
 from __future__ import annotations
 
+from visoswap.processors.face_detectors import DETECT_INPUT_SIZE
 import hashlib
 import os
 import threading
@@ -574,7 +575,7 @@ class Engine:
             control["DetectorModelSelection"],
             max_num=control["MaxFacesToDetectSlider"],
             score=control["DetectorScoreSlider"] / 100.0,
-            input_size=(512, 512),
+            input_size=(DETECT_INPUT_SIZE, DETECT_INPUT_SIZE),
             use_landmark_detection=control["LandmarkDetectToggle"],
             landmark_detect_mode=control["LandmarkDetectModelSelection"],
             landmark_score=control["LandmarkDetectScoreSlider"] / 100.0,
