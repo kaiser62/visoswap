@@ -63,6 +63,7 @@ struct PlayerCard: View {
                     Label(player.muted ? "Muted" : "Sound on", systemImage: player.muted ? "speaker.slash" : "speaker.wave.2")
                         .font(.caption)
                 }
+                .frame(minHeight: 44)
                 Spacer()
                 if let s = studio.rangeStart { mark("Start", s) }
                 if let e = studio.rangeEnd { mark("End", e) }
@@ -101,6 +102,7 @@ struct PlayerCard: View {
         }
         .labelStyle(.iconOnly)
         .font(.title3)
+        .buttonStyle(MinTargetButtonStyle())
         .foregroundStyle(.vsText)
         .padding(.top, 4)
     }

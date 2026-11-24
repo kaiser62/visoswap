@@ -39,7 +39,7 @@ struct TakesView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 4) {
                             Text(take.name).font(.footnote).lineLimit(2)
-                            if take.partial { Text("PARTIAL").font(.system(size: 9, weight: .bold)).foregroundStyle(.vsWarn)
+                            if take.partial { Text("PARTIAL").font(.caption2.weight(.bold)).foregroundStyle(.vsWarn)
                                 .padding(.horizontal, 5).padding(.vertical, 2).background(Color.vsWarn.opacity(0.2), in: .rect(cornerRadius: 4)) }
                         }
                         Text(take.bytes.formatted(.byteCount(style: .file))).font(.caption).foregroundStyle(.vsMuted)
