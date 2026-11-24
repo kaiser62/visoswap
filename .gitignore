@@ -31,3 +31,6 @@ swift/.swiftpm/
 
 ios/*.xcodeproj
 ios/build/
+
+# DSH scratch: handoff notes for the next agent (not shipped)
+.dsh_scratch/
