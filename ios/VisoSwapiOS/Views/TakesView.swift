@@ -48,13 +48,13 @@ struct TakesView: View {
                     if results.downloading.contains(ResultsModel.takeKey(take.name)) {
                         ProgressView()
                     } else if let file = results.local(ResultsModel.takeKey(take.name), matching: "\(take.bytes)") {
-                        ShareLink(item: file)
+                        ShareLink(item: file).frame(minWidth: 44, minHeight: 44)
                     } else {
                         Button("Download", systemImage: "arrow.down.circle") { Task { await results.downloadTake(take) } }
-                            .labelStyle(.iconOnly)
+                            .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
                     }
                     Button("Delete", systemImage: "trash", role: .destructive) { deleting = take }
-                        .labelStyle(.iconOnly).foregroundStyle(.vsBad)
+                        .labelStyle(.iconOnly).foregroundStyle(.vsBad).frame(minWidth: 44, minHeight: 44)
                 }
                 .buttonStyle(.borderless)
                 .padding(.vertical, 4)

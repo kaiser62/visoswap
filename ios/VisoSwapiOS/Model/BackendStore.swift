@@ -33,8 +33,21 @@ final class BackendStore {
         profiles = loaded.profiles
         selectedID = loaded.selectedID.flatMap { id in loaded.profiles.contains { $0.id == id } ? id : nil }
             ?? loaded.profiles.first?.id
-        refreshKeyNote()
         for key in loaded.fileKeys.values { AppLog.shared.addSecret(key) }
+        migrateLegacyFileKeys()
+        refreshKeyNote()
+    }
+
+    /// Older builds wrote refused keys to `state.json` silently. Without opt-in, move them to the
+    /// Keychain (or this session's memory) and scrub the file.
+    private func migrateLegacyFileKeys() {
+        guard !state.allowPlaintextKeys, !state.fileKeys.isEmpty else { return }
+        for (idString, key) in state.fileKeys {
+            guard let id = UUID(uuidString: idString) else { continue }
+            do { try keyStore.setKey(key, for: id) } catch { sessionKeys[id] = key }
+        }
+        state.fileKeys = [:]
+        persist()
     }
 
     var selected: BackendProfile? { profiles.first { $0.id == selectedID } }

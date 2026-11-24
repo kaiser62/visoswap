@@ -52,6 +52,32 @@ struct BackendStoreTests {
         #expect(store.key(for: id) == "secret-3")
     }
 
+    @Test func legacyPlaintextKeysMoveToKeychainAndAreScrubbed() {
+        var state = PersistedState()
+        state.profiles = BackendProfile.presets()
+        let id = state.profiles[0].id
+        state.fileKeys[id.uuidString] = "legacy-key"
+        let persistence = MemoryStatePersistence(state)
+        let keychain = MemoryKeyStore()
+        let store = BackendStore(keyStore: keychain, persistence: persistence,
+                                 clientFactory: { _, _ in BackendClients(api: StubAPI(), frames: StubAPI()) })
+        #expect(keychain.key(for: id) == "legacy-key")
+        #expect(store.key(for: id) == "legacy-key")
+        #expect(persistence.load()?.fileKeys.isEmpty == true)
+    }
+
+    @Test func legacyPlaintextKeysStayOutOfFileWhenKeychainRefuses() {
+        var state = PersistedState()
+        state.profiles = BackendProfile.presets()
+        let id = state.profiles[0].id
+        state.fileKeys[id.uuidString] = "legacy-key"
+        let persistence = MemoryStatePersistence(state)
+        let store = BackendStore(keyStore: MemoryKeyStore(failing: true), persistence: persistence,
+                                 clientFactory: { _, _ in BackendClients(api: StubAPI(), frames: StubAPI()) })
+        #expect(store.key(for: id) == "legacy-key")
+        #expect(persistence.load()?.fileKeys.isEmpty == true)
+    }
+
     @Test func oldStateFileWithoutNewFieldStillLoads() throws {
         let json = #"{"profiles":[],"lastProject":{},"fileKeys":{}}"#
         let state = try JSONDecoder().decode(PersistedState.self, from: Data(json.utf8))

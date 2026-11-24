@@ -223,7 +223,7 @@ final class SessionModel {
     func fail(_ error: Error, _ context: String, epoch mine: Int? = nil) {
         if let mine, mine != epoch { return }
         let b = AppBanner.from(error, context: context)
-        AppLog.shared.log("\(context): \(b.message)", level: .warning)
+        AppLog.shared.log(b.message.hasPrefix(context) ? b.message : "\(context): \(b.message)", level: .warning)
         banner = b
     }
 }

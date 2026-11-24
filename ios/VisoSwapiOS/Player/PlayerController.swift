@@ -75,8 +75,10 @@ final class PlayerController {
         guard timeObserver == nil else { return }
         // At the end AVPlayer stops itself and the periodic observer goes quiet, so catch it here.
         endTask = Task { [weak self] in
-            for await _ in NotificationCenter.default.notifications(named: .AVPlayerItemDidPlayToEndTime) {
-                self?.isPlaying = false
+            for await note in NotificationCenter.default.notifications(named: .AVPlayerItemDidPlayToEndTime) {
+                // Only our own item: a Takes preview ending must not flip this player's state.
+                guard let self, (note.object as AnyObject?) === self.player.currentItem else { continue }
+                self.isPlaying = false
             }
         }
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] t in
