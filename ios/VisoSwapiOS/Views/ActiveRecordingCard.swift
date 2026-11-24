@@ -42,16 +42,10 @@ struct ActiveRecordingCard: View {
             }
             if let local {
                 preview(local)
-                HStack(spacing: 8) {
-                    Button {
-                        Task { await results.saveToPhotos(key) }
-                    } label: {
-                        Label(results.savedToPhotos.contains(key) ? "Saved" : "Save to Photos", systemImage: "square.and.arrow.down")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    ShareLink(item: local) { Label("Share", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity) }
-                        .buttonStyle(.bordered)
+                // Side by side while the labels fit on one line, stacked at large text sizes.
+                ViewThatFits(in: .horizontal) {
+                    saveAndShare(local, layout: HStackLayout(spacing: 8))
+                    saveAndShare(local, layout: VStackLayout(spacing: 8))
                 }
                 .controlSize(.large)
                 if let problem = results.photosProblem { PhotosAccessNotice(access: problem) }
@@ -72,6 +66,21 @@ struct ActiveRecordingCard: View {
             }
         }
         .task { await studio.refreshStatus() }
+    }
+
+    private func saveAndShare<L: Layout>(_ local: URL, layout: L) -> some View {
+        layout {
+            Button {
+                Task { await results.saveToPhotos(key) }
+            } label: {
+                Label(results.savedToPhotos.contains(key) ? "Saved" : "Save to Photos", systemImage: "square.and.arrow.down")
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            ShareLink(item: local) { Label("Share", systemImage: "square.and.arrow.up").lineLimit(1).frame(maxWidth: .infinity) }
+                .buttonStyle(.bordered)
+        }
     }
 
     private func row(_ title: String, _ value: String) -> some View {
