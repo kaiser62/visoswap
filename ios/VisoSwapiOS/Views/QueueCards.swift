@@ -36,7 +36,7 @@ struct QueueCards: View {
         return Card("Generation Queue") {
             stat("Completed", c.completed, .vsGood)
             stat("Pending", c.pending, .vsText)
-            stat("Processing", c.processing, .vsActive)
+            stat("Processing", c.processing, Color.accentColor)
             stat("Failed", c.failed, .vsBad)
             ProgressView(value: studio.coverage)
                 .accessibilityLabel("Completed share")
@@ -92,7 +92,7 @@ struct QueueCards: View {
 
     private func color(_ s: TransferItem.State) -> Color {
         switch s {
-        case .running: .vsActive
+        case .running: Color.accentColor
         case .done: .vsGood
         case .failed: .vsBad
         case .cancelled: .vsMuted
