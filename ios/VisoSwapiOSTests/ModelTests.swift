@@ -25,14 +25,37 @@ struct BackendStoreTests {
         #expect(store.key(for: id) == nil)
     }
 
-    @Test func refusedKeychainFallsBackToStateFileWithNote() {
-        let store = makeStore(keyStore: MemoryKeyStore(failing: true))
+    @Test func refusedKeychainKeepsKeyInMemoryOnlyByDefault() {
+        let persistence = MemoryStatePersistence()
+        let store = BackendStore(keyStore: MemoryKeyStore(failing: true), persistence: persistence,
+                                 clientFactory: { _, _ in BackendClients(api: StubAPI(), frames: StubAPI()) })
         let id = store.profiles[0].id
         #expect(store.setKey("secret-2", for: id) == false)
         #expect(store.key(for: id) == "secret-2")
         #expect(store.keyStorageNote != nil)
+        #expect(persistence.load()?.fileKeys.isEmpty == true)
         store.setKey("", for: id)
         #expect(store.keyStorageNote == nil)
+    }
+
+    @Test func plaintextFallbackIsOptInAndReversible() {
+        let persistence = MemoryStatePersistence()
+        let store = BackendStore(keyStore: MemoryKeyStore(failing: true), persistence: persistence,
+                                 clientFactory: { _, _ in BackendClients(api: StubAPI(), frames: StubAPI()) })
+        let id = store.profiles[0].id
+        store.setKey("secret-3", for: id)
+        store.setAllowPlaintextKeys(true)
+        #expect(persistence.load()?.fileKeys.values.contains("secret-3") == true)
+        #expect(store.key(for: id) == "secret-3")
+        store.setAllowPlaintextKeys(false)
+        #expect(persistence.load()?.fileKeys.isEmpty == true)
+        #expect(store.key(for: id) == "secret-3")
+    }
+
+    @Test func oldStateFileWithoutNewFieldStillLoads() throws {
+        let json = #"{"profiles":[],"lastProject":{},"fileKeys":{}}"#
+        let state = try JSONDecoder().decode(PersistedState.self, from: Data(json.utf8))
+        #expect(state.allowPlaintextKeys == false)
     }
 
     @Test func removingProfileDropsItsKey() {
@@ -121,6 +144,22 @@ struct NewProjectModelTests {
         #expect(m.cap == nil)
         #expect(!m.needsTrim)
         #expect(m.fits(.original))
+    }
+
+    @Test func transcodeLargerThanSourceIsNotOffered() async {
+        let m = await model()
+        m.setVideo(video(seconds: 61, bytes: 2_500_000))
+        #expect(m.offeredQualities == [.original])
+        #expect(m.quality == .original)
+        m.setVideo(video(seconds: 61, bytes: 80_000_000))
+        #expect(m.offeredQualities.contains(.p720))
+    }
+
+    @Test func overCapSourceStillOffersTranscodes() async {
+        let m = await model()
+        m.setVideo(video(seconds: 300, bytes: 400_000_000))
+        #expect(m.isOffered(.p480))
+        #expect(m.quality != .original)
     }
 
     @Test func shortClipKeepsBackendQuality() async {

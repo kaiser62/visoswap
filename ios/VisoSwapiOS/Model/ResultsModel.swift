@@ -86,13 +86,19 @@ final class ResultsModel {
             return
         }
         do {
-            try await PHPhotoLibrary.shared().performChanges {
-                _ = PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: file)
-            }
+            try await Self.addVideo(file)
             savedToPhotos.insert(key)
             message = "Saved to Photos."
         } catch {
             message = "Saving to Photos failed: \(error.localizedDescription)"
+        }
+    }
+
+    /// Runs the Photos change block off the main actor: Photos calls it on its own queue, and a
+    /// main-actor closure there traps in the executor check.
+    private nonisolated static func addVideo(_ file: URL) async throws {
+        try await PHPhotoLibrary.shared().performChanges {
+            _ = PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: file)
         }
     }
 

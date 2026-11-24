@@ -4,8 +4,9 @@ import VisoSwapCore
 
 /// Saved backends, the selected one, their health, and their access keys.
 ///
-/// Keys go to the Keychain. If the Keychain refuses (spike S6: unverified under LiveContainer) the key
-/// falls back to `state.json` and `keyStorageNote` says so, as the plan requires.
+/// Keys go to the Keychain. If the Keychain refuses (spike S6: unverified under LiveContainer) the key is
+/// kept in memory for the session only, and `keyStorageNote` says so. Writing it to `state.json` in plain
+/// text happens only after the user turns on `allowPlaintextKeys`.
 @MainActor @Observable
 final class BackendStore {
     private(set) var profiles: [BackendProfile]
@@ -15,6 +16,7 @@ final class BackendStore {
         didSet { if oldValue != selectedID { persist() } }
     }
 
+    private var sessionKeys: [UUID: String] = [:]
     @ObservationIgnored private var state: PersistedState
     @ObservationIgnored private let keyStore: any KeyStoring
     @ObservationIgnored private let persistence: any StatePersisting
@@ -31,9 +33,7 @@ final class BackendStore {
         profiles = loaded.profiles
         selectedID = loaded.selectedID.flatMap { id in loaded.profiles.contains { $0.id == id } ? id : nil }
             ?? loaded.profiles.first?.id
-        if !loaded.fileKeys.isEmpty {
-            keyStorageNote = "Some access keys are stored in the app's state file because the Keychain refused them."
-        }
+        refreshKeyNote()
         for key in loaded.fileKeys.values { AppLog.shared.addSecret(key) }
     }
 
@@ -44,7 +44,24 @@ final class BackendStore {
     // MARK: keys
 
     func key(for id: UUID) -> String? {
-        keyStore.key(for: id) ?? state.fileKeys[id.uuidString]
+        keyStore.key(for: id) ?? state.fileKeys[id.uuidString] ?? sessionKeys[id]
+    }
+
+    var allowPlaintextKeys: Bool { state.allowPlaintextKeys }
+
+    /// Turn the plain-text fallback on or off. On: keys the Keychain refused move to `state.json`.
+    /// Off: they are removed from the file and kept in memory for this session only.
+    func setAllowPlaintextKeys(_ allow: Bool) {
+        state.allowPlaintextKeys = allow
+        if allow {
+            for (id, key) in sessionKeys { state.fileKeys[id.uuidString] = key }
+            sessionKeys = [:]
+        } else {
+            for (idString, key) in state.fileKeys { if let id = UUID(uuidString: idString) { sessionKeys[id] = key } }
+            state.fileKeys = [:]
+        }
+        refreshKeyNote()
+        persist()
     }
 
     func hasKey(for id: UUID) -> Bool { !(key(for: id) ?? "").isEmpty }
@@ -54,6 +71,7 @@ final class BackendStore {
     func setKey(_ rawKey: String, for id: UUID) -> Bool {
         let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
         state.fileKeys[id.uuidString] = nil
+        sessionKeys[id] = nil
         if key.isEmpty {
             keyStore.removeKey(for: id)
             refreshKeyNote()
@@ -67,8 +85,13 @@ final class BackendStore {
             persist()
             return true
         } catch {
-            AppLog.shared.log("Keychain refused the access key (\(error.localizedDescription)); storing it in state.json", level: .warning)
-            state.fileKeys[id.uuidString] = key
+            if state.allowPlaintextKeys {
+                AppLog.shared.log("Keychain refused the access key (\(error.localizedDescription)); storing it in state.json as allowed", level: .warning)
+                state.fileKeys[id.uuidString] = key
+            } else {
+                AppLog.shared.log("Keychain refused the access key (\(error.localizedDescription)); keeping it for this session only", level: .warning)
+                sessionKeys[id] = key
+            }
             refreshKeyNote()
             persist()
             return false
@@ -76,8 +99,13 @@ final class BackendStore {
     }
 
     private func refreshKeyNote() {
-        keyStorageNote = state.fileKeys.isEmpty ? nil
-            : "Some access keys are stored in the app's state file because the Keychain refused them."
+        if !state.fileKeys.isEmpty {
+            keyStorageNote = "Some access keys are stored in plain text in the app's state file (you allowed this)."
+        } else if !sessionKeys.isEmpty {
+            keyStorageNote = "The Keychain refused an access key. It is kept for this session only and must be re-entered after a restart."
+        } else {
+            keyStorageNote = nil
+        }
     }
 
     // MARK: profiles
@@ -100,6 +128,7 @@ final class BackendStore {
         statuses[id] = nil
         keyStore.removeKey(for: id)
         state.fileKeys[id.uuidString] = nil
+        sessionKeys[id] = nil
         state.lastProject[id.uuidString] = nil
         refreshKeyNote()
         if selectedID == id { selectedID = profiles.first?.id }

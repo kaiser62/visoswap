@@ -97,13 +97,11 @@ struct BackendEditor: View {
         let cleanName = name.trimmingCharacters(in: .whitespaces)
         let urlText = url.absoluteString
         if var profile = original {
-            let urlChanged = profile.urlString != urlText
             profile.name = cleanName
             profile.urlString = urlText
             store.update(profile)
             store.setKey(key, for: profile.id)
             if profile.id == store.selectedID { Task { await session.connect(to: profile) } }
-            _ = urlChanged
         } else {
             let profile = BackendProfile(name: cleanName, urlString: urlText, kind: .custom,
                                          defaultQuality: BackendProfile.isLANHost(url.host()) ? .original : .p720)

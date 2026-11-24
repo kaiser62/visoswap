@@ -1,12 +1,26 @@
 import Foundation
 
 /// What `state.json` holds: backend profiles, selection, the last project per backend, and, only when
-/// the Keychain refused a write, the keys that fell back to the file (docs/ios-app-plan.md 5.5).
+/// the Keychain refused a write AND the user opted in, the keys that fell back to the file.
 struct PersistedState: Codable, Equatable, Sendable {
     var profiles: [BackendProfile] = BackendProfile.presets()
     var selectedID: UUID?
     var lastProject: [String: String] = [:]
     var fileKeys: [String: String] = [:]
+    /// Opt-in: when the Keychain refuses a key, write it to this file in plain text instead of keeping
+    /// it in memory for the session only. Off by default.
+    var allowPlaintextKeys = false
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        profiles = try c.decodeIfPresent([BackendProfile].self, forKey: .profiles) ?? BackendProfile.presets()
+        selectedID = try c.decodeIfPresent(UUID.self, forKey: .selectedID)
+        lastProject = try c.decodeIfPresent([String: String].self, forKey: .lastProject) ?? [:]
+        fileKeys = try c.decodeIfPresent([String: String].self, forKey: .fileKeys) ?? [:]
+        allowPlaintextKeys = try c.decodeIfPresent(Bool.self, forKey: .allowPlaintextKeys) ?? false
+    }
 }
 
 protocol StatePersisting: Sendable {

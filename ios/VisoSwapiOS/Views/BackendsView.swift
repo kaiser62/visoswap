@@ -38,6 +38,12 @@ struct BackendsView: View {
                     Label(note, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.vsWarn)
                 }
             }
+            Card("Key storage") {
+                Toggle("Allow plain-text key storage", isOn: Binding(get: { store.allowPlaintextKeys },
+                                                                    set: { store.setAllowPlaintextKeys($0) }))
+                Text("Access keys normally live in the Keychain. If the Keychain refuses them (some sideload setups), a key is kept in memory for the session only. Turning this on writes refused keys to the app's state file in plain text, readable by anything that can read the app's files. Leave it off unless you need keys to survive restarts.")
+                    .font(.caption).foregroundStyle(.vsMuted)
+            }
         }
         .navigationTitle("Backends")
         .navigationBarTitleDisplayMode(.inline)

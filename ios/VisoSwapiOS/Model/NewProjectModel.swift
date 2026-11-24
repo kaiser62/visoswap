@@ -73,6 +73,16 @@ final class NewProjectModel {
         return UploadEstimate.bytes(quality: q, duration: q == .original ? video.duration : keptDuration, sourceBytes: video.bytes)
     }
 
+    /// Qualities worth offering: Original always, and a transcode only when it comes out smaller than the
+    /// source (or when Original is over the cap, so the transcode is the only way to upload). Never an
+    /// upscale in size.
+    func isOffered(_ q: UploadQuality) -> Bool {
+        guard let video, q != .original else { return true }
+        return estimate(for: q) < video.bytes || !fits(.original)
+    }
+
+    var offeredQualities: [UploadQuality] { UploadQuality.allCases.filter(isOffered) }
+
     func fits(_ q: UploadQuality) -> Bool {
         guard let cap else { return true }
         return estimate(for: q) <= cap
@@ -122,7 +132,8 @@ final class NewProjectModel {
         compressedURL = nil; compressedKey = nil
         // Default quality for the backend, stepped down until it fits the cap.
         quality = backend?.defaultQuality ?? .p720
-        if !fits(quality) { quality = [UploadQuality.p720, .p480].first(where: fits) ?? .p480 }
+        if !isOffered(quality) { quality = .original }
+        if !fits(quality) { quality = [UploadQuality.p720, .p480].first(where: { fits($0) && isOffered($0) }) ?? .p480 }
     }
 
     func clearVideo() {

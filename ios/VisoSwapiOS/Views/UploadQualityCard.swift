@@ -6,7 +6,7 @@ struct UploadQualityCard: View {
 
     var body: some View {
         Card("Upload quality") {
-            ForEach(UploadQuality.allCases) { q in option(q) }
+            ForEach(model.offeredQualities) { q in option(q) }
             if model.video?.isHDR == true && model.quality != .original {
                 Text("HDR video is converted to SDR (BT.709).").font(.caption).foregroundStyle(.vsMuted)
             }

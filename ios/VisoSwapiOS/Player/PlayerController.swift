@@ -33,6 +33,7 @@ final class PlayerController {
     @ObservationIgnored private var loadingPath: String?
     @ObservationIgnored private var recovering = false
     @ObservationIgnored private var durationTask: Task<Void, Never>?
+    @ObservationIgnored private var endTask: Task<Void, Never>?
 
     init() { player.isMuted = true }
 
@@ -56,6 +57,7 @@ final class PlayerController {
     func stop() {
         if let o = timeObserver { player.removeTimeObserver(o); timeObserver = nil }
         durationTask?.cancel(); durationTask = nil
+        endTask?.cancel(); endTask = nil
         player.pause()
         player.replaceCurrentItem(with: nil)
         fetcher?.clear(); fetcher = nil
@@ -71,6 +73,12 @@ final class PlayerController {
 
     private func installObserver() {
         guard timeObserver == nil else { return }
+        // At the end AVPlayer stops itself and the periodic observer goes quiet, so catch it here.
+        endTask = Task { [weak self] in
+            for await _ in NotificationCenter.default.notifications(named: .AVPlayerItemDidPlayToEndTime) {
+                self?.isPlaying = false
+            }
+        }
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] t in
             MainActor.assumeIsolated { self?.tick(t.seconds) }
         }
@@ -99,6 +107,7 @@ final class PlayerController {
 
     func togglePlay() {
         if player.timeControlStatus == .paused || player.rate == 0 {
+            if duration > 0, currentTime >= duration - 0.1 { seek(to: 0) }
             player.play(); isPlaying = true
         } else {
             player.pause(); isPlaying = false
