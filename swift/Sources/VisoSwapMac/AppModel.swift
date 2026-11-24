@@ -131,7 +131,7 @@ final class AppModel: ObservableObject {
         await reloadIndex()
         await refreshStatus()
         if let m = project?.generationMode { mode = (m == "interval") ? .interval : .live }
-        let s = ProjectSocket(url: client.webSocketURL(projectId: id),
+        let s = ProjectSocket(request: client.webSocketRequest(projectId: id),
                               onOpen: { [weak self] in Task { @MainActor in await self?.reloadIndex() } },
                               onEvent: { [weak self] ev in Task { @MainActor in self?.handle(ev, project: id) } })
         socket = s

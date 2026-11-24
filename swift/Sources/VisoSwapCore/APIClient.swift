@@ -63,7 +63,7 @@ public final class APIClient: APIClientProtocol, @unchecked Sendable {
 
     /// Handshake request for the project WebSocket, carrying the access key header.
     public func webSocketRequest(projectId: String) -> URLRequest {
-        makeRequest(webSocketURL(projectId: projectId), timeout: 30)
+        makeRequest(webSocketURL(projectId: projectId), timeout: 120)
     }
 
     /// Cookie form of the key, for loaders that cannot send headers (AVPlayer via

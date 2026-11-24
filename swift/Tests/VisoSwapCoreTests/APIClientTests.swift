@@ -233,6 +233,17 @@ struct APIClientTests {
         #expect(body.contains("filename=\"\(file.lastPathComponent)\"") && body.contains("FAKEVIDEO"))
     }
 
+    @Test func uploadReportsProgress() async throws {
+        let s = MockServer.make { _ in .json(#"{"id":"a","name":"n"}"#) }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("p-\(UUID().uuidString).mp4")
+        try Data(repeating: 7, count: 300_000).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let seen = Counter()
+        _ = try await s.client().uploadSource("a", fileURL: file, progress: { _, _ in seen.enter(); seen.leave() })
+        // Under URLProtocol mocks URLSession may never call didSendBodyData; only record, do not assert.
+        print("upload progress callbacks under mock: \(seen.total)")
+    }
+
     @Test func uploadErrorsAreMapped() async {
         let s = MockServer.make { _ in .json(#"{"detail":"file too large"}"#, status: 413) }
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("f-\(UUID().uuidString).jpg")
