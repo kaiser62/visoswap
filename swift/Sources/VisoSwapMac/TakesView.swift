@@ -32,7 +32,7 @@ struct TakesView: View {
         .task { await model.refreshTakes() }
         .sheet(item: $playing) { t in
             VStack {
-                VideoPlayer(player: AVPlayer(url: model.client.takeURL(t))).frame(minWidth: 640, minHeight: 360)
+                VideoPlayer(player: AVPlayer(playerItem: AVPlayerItem(asset: AVURLAsset(url: model.client.takeURL(t), options: model.client.authCookie().map { [AVURLAssetHTTPCookiesKey: [$0]] })))).frame(minWidth: 640, minHeight: 360)
                 Button("Close") { playing = nil }.padding(8)
             }
         }

@@ -1,43 +1,51 @@
 import AppKit
-import ImageIO
 import VisoSwapCore
 
-/// Small in-memory cache for generated frames. Frames are immutable per URL
+/// AppKit face of `FrameFetcher` (VisoSwapCore): fetching, decoding and bounded concurrency live
+/// there; this keeps the `NSImage` API the player uses. Frames are immutable per URL
 /// (the backend serves them `immutable`), so the URL string is a safe key.
 @MainActor
 final class ImageCache {
-    private let cache = NSCache<NSString, NSImage>()
-    private var inflight = Set<String>()
-    private let maxConcurrent = 4
+    private var fetcher: FrameFetcher?
+    private var fetcherClient: APIClient?
+    private let images = NSCache<NSString, NSImage>()
 
-    init() { cache.countLimit = 400 }
+    init() { images.countLimit = 400 }
 
-    func image(for url: String) -> NSImage? { cache.object(forKey: url as NSString) }
+    /// One fetcher per backend client; a new client (server switched) starts empty.
+    private func fetcher(for client: APIClient) -> FrameFetcher {
+        if let fetcher, fetcherClient === client { return fetcher }
+        fetcher?.clear()
+        images.removeAllObjects()
+        let f = FrameFetcher(client: client)
+        fetcher = f; fetcherClient = client
+        return f
+    }
+
+    func image(for url: String) -> NSImage? {
+        if let img = images.object(forKey: url as NSString) { return img }
+        guard let cg = fetcher?.cached(url) else { return nil }
+        let img = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        images.setObject(img, forKey: url as NSString)
+        return img
+    }
 
     func load(_ url: String, client: APIClient, completion: @escaping @MainActor (NSImage?) -> Void) {
         if let img = image(for: url) { completion(img); return }
-        guard !inflight.contains(url), inflight.count < maxConcurrent else { return }
-        inflight.insert(url)
+        let f = fetcher(for: client)
         Task {
-            defer { inflight.remove(url) }
-            // Fetch and fully decode off the main thread: NSImage(data:) alone
-            // decodes lazily at first draw, which stalls playback on main.
-            let img: NSImage? = await Task.detached(priority: .userInitiated) { () -> NSImage? in
-                guard let data = try? await client.fetchData(url),
-                      let src = CGImageSourceCreateWithData(data as CFData, nil),
-                      let cg = CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
-                else { return nil }
-                return NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
-            }.value
-            guard let img else { completion(nil); return }
-            cache.setObject(img, forKey: url as NSString)
+            let cg = await f.load(url)
+            guard cg != nil, let img = self.image(for: url) else { completion(nil); return }
             completion(img)
         }
     }
 
     func prefetch(_ urls: [String], client: APIClient) {
-        for u in urls where image(for: u) == nil { load(u, client: client) { _ in } }
+        fetcher(for: client).prefetch(urls)
     }
 
-    func clear() { cache.removeAllObjects() }
+    func clear() {
+        fetcher?.clear()
+        images.removeAllObjects()
+    }
 }

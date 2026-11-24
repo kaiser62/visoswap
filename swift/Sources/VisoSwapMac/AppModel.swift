@@ -13,6 +13,10 @@ final class AppModel: ObservableObject {
     @Published var serverURLString: String {
         didSet { UserDefaults.standard.set(serverURLString, forKey: "serverURL") }
     }
+    /// Access key (X-VisoSwap-Key). `VISOSWAP_KEY` in the environment wins over the saved value.
+    @Published var apiKey: String {
+        didSet { UserDefaults.standard.set(apiKey, forKey: "apiKey") }
+    }
     @Published private(set) var client: APIClient
     @Published var connected: Bool?
 
@@ -44,7 +48,16 @@ final class AppModel: ObservableObject {
     init() {
         let s = ProcessInfo.processInfo.environment["VISOSWAP_URL"] ?? UserDefaults.standard.string(forKey: "serverURL") ?? "http://127.0.0.1:8000"
         serverURLString = s
-        client = APIClient(baseURL: URL(string: s) ?? URL(string: "http://127.0.0.1:8000")!)
+        let key = ProcessInfo.processInfo.environment["VISOSWAP_KEY"] ?? UserDefaults.standard.string(forKey: "apiKey") ?? ""
+        apiKey = key
+        client = APIClient(baseURL: URL(string: s) ?? URL(string: "http://127.0.0.1:8000")!, apiKey: key)
+        Self.installCookie(client)
+    }
+
+    /// AsyncImage and other URLSession.shared loaders cannot send the key header; give them the cookie.
+    private static func installCookie(_ client: APIClient) {
+        guard let cookie = client.authCookie() else { return }
+        HTTPCookieStorage.shared.setCookie(cookie)
     }
 
     // MARK: connection
@@ -53,7 +66,8 @@ final class AppModel: ObservableObject {
         guard let url = URL(string: serverURLString.trimmingCharacters(in: .whitespaces)), url.scheme != nil else {
             notice = "Invalid server URL"; return
         }
-        client = APIClient(baseURL: url)
+        client = APIClient(baseURL: url, apiKey: apiKey)
+        Self.installCookie(client)
         images.clear()
         await connect()
     }
@@ -117,7 +131,7 @@ final class AppModel: ObservableObject {
         await reloadIndex()
         await refreshStatus()
         if let m = project?.generationMode { mode = (m == "interval") ? .interval : .live }
-        let s = ProjectSocket(url: client.webSocketURL(projectId: id),
+        let s = ProjectSocket(request: client.webSocketRequest(projectId: id),
                               onOpen: { [weak self] in Task { @MainActor in await self?.reloadIndex() } },
                               onEvent: { [weak self] ev in Task { @MainActor in self?.handle(ev, project: id) } })
         socket = s
