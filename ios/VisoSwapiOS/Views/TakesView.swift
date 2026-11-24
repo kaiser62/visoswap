@@ -23,7 +23,7 @@ struct TakesView: View {
         .task { if results == nil { results = ResultsModel(session: session, transfers: transfers) } }
         .task(id: session.epoch) { await session.loadTakes() }
         .refreshable { await session.loadTakes(); await session.studio?.refreshStatus() }
-        .confirmationDialog("Delete this take from the backend?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+        .confirmationDialog("Delete this take from the backend?", isPresented: $deleting.isPresent,
                             titleVisibility: .visible, presenting: deleting) { take in
             Button("Delete \(take.name)", role: .destructive) { Task { await session.deleteTake(take) } }
         }

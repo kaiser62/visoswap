@@ -125,10 +125,7 @@ struct PlayerCard: View {
     }
 
     private func format(_ t: Double, precise: Bool = false) -> String {
-        if precise {
-            let whole = Int(t)
-            return "\(whole / 60):\(String(format: "%02d", whole % 60)).\(String(format: "%02d", Int((t - Double(whole)) * 100)))"
-        }
-        return Duration.seconds(t).formatted(.time(pattern: .minuteSecond))
+        let pattern: Duration.TimeFormatStyle.Pattern = precise ? .minuteSecond(padMinuteToLength: 1, fractionalSecondsLength: 2) : .minuteSecond
+        return Duration.seconds(t).formatted(.time(pattern: pattern))
     }
 }

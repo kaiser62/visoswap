@@ -33,13 +33,8 @@ struct AddFaceButton: View {
             }
         }
         .sheet(item: $photo) { photo in FaceImportSheet(imageData: photo.data, onAdded: onAdded) }
-        .alert("Photo", isPresented: Binding(get: { loadError != nil }, set: { if !$0 { loadError = nil } })) {
+        .alert("Photo", isPresented: $loadError.isPresent) {
             Button("OK") { loadError = nil }
         } message: { Text(loadError ?? "") }
     }
-}
-
-struct PickedPhoto: Identifiable {
-    let id = UUID()
-    let data: Data
 }

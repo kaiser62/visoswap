@@ -20,3 +20,19 @@ extension APIError {
         return APIError(status: 0, message: error.localizedDescription)
     }
 }
+
+extension APIError {
+    /// Classify a non-2xx answer to a download. Core's classifier is internal, so mirror the cases that matter.
+    static func http(status: Int, data: Data, headers: [AnyHashable: Any]) -> APIError {
+        let viaCloudflare = headers.keys.contains { "\($0)".lowercased() == "cf-ray" }
+        let isJSON = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any]) != nil
+        switch status {
+        case 401: return APIError(status: status, message: "Wrong or missing access key", kind: .unauthorized)
+        case 524: return APIError(status: status, message: "The tunnel timed out", kind: .timeout)
+        case 530: return APIError(status: status, message: "Backend offline (HTTP 530)", kind: .offline(cloudflare: true))
+        case 500...: if viaCloudflare && !isJSON { return APIError(status: status, message: "Backend offline (HTTP \(status))", kind: .offline(cloudflare: true)) }
+        default: break
+        }
+        return APIError(status: status, message: HTTPURLResponse.localizedString(forStatusCode: status))
+    }
+}

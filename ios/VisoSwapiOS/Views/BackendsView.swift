@@ -55,14 +55,10 @@ struct BackendsView: View {
         }
         .sheet(item: $editing) { profile in BackendEditor(profile: profile) }
         .sheet(isPresented: $adding) { BackendEditor(profile: nil) }
-        .confirmationDialog("Remove this backend and its saved access key?", isPresented: removingBinding,
+        .confirmationDialog("Remove this backend and its saved access key?", isPresented: $removing.isPresent,
                             titleVisibility: .visible, presenting: removing) { profile in
             Button("Remove \(profile.name)", role: .destructive) { remove(profile) }
         }
-    }
-
-    private var removingBinding: Binding<Bool> {
-        Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })
     }
 
     private var missingPresets: [BackendProfile] {

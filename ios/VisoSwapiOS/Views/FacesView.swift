@@ -39,7 +39,7 @@ struct FacesView: View {
             }
         }
         .refreshable { await session.loadFaces() }
-        .confirmationDialog("Delete this face from the library?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+        .confirmationDialog("Delete this face from the library?", isPresented: $deleting.isPresent,
                             titleVisibility: .visible, presenting: deleting) { face in
             Button("Delete face", role: .destructive) { Task { _ = await session.deleteFace(face) } }
             Button("Delete even if a project uses it", role: .destructive) { Task { _ = await session.deleteFace(face, force: true) } }

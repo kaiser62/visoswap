@@ -42,7 +42,7 @@ struct ProjectsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .refreshable { await session.loadProjects() }
-            .alert("Rename project", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
+            .alert("Rename project", isPresented: $renaming.isPresent) {
                 TextField("Name", text: $renameText)
                 Button("Cancel", role: .cancel) { renaming = nil }
                 Button("Rename") {
@@ -50,7 +50,7 @@ struct ProjectsSheet: View {
                     renaming = nil
                 }
             }
-            .confirmationDialog("Delete this project and its generated frames?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+            .confirmationDialog("Delete this project and its generated frames?", isPresented: $deleting.isPresent,
                                 titleVisibility: .visible, presenting: deleting) { project in
                 Button("Delete \(project.name)", role: .destructive) { Task { await session.deleteProject(project.id) } }
             }

@@ -346,13 +346,6 @@ extension Binding where Value == String? {
     }
 }
 
-extension Binding where Value == String? {
-    /// True while the optional has a value; setting it false clears the value.
-    var isPresent: Binding<Bool> {
-        Binding<Bool>(get: { wrappedValue != nil }, set: { if !$0 { wrappedValue = nil } })
-    }
-}
-
 struct IdentifiedString: Identifiable, Equatable {
     let value: String
     var id: String { value }
