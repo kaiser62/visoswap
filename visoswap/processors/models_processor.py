@@ -27,6 +27,15 @@ def _patch_cuda_libraries():
     import subprocess
     from pathlib import Path
 
+    # The preload list below is CUDA 12 specific. On a CUDA 13 torch/ORT build
+    # (e.g. current Kaggle image) it would load cu12 cuDNN/cuBLAS next to the
+    # cu13 ones and cuDNN Frontend then rejects every Conv ("OP not supported").
+    try:
+        if int((torch.version.cuda or "0").split(".")[0]) >= 13:
+            return
+    except Exception:
+        pass
+
     def _collect_dirs():
         dirs = []
         try:
@@ -114,6 +123,10 @@ def _patch_cuda_libraries():
 
 _patch_cuda_libraries()
 
+# EXHAUSTIVE algo search (ORT default) makes cuDNN Frontend reject some Convs
+# on Turing GPUs (e.g. Kaggle T4, cuDNN 9.27: "No valid engine configs").
+CUDA_EP_OPTIONS = {'cudnn_conv_algo_search': 'HEURISTIC'}
+
 import onnxruntime
 from torchvision.transforms import v2
 try:
@@ -169,7 +182,7 @@ class ModelsProcessor:
             'trt_builder_optimization_level': 5,
         }
         self.providers = [
-            'CUDAExecutionProvider',
+            ('CUDAExecutionProvider', CUDA_EP_OPTIONS),
             ('TensorrtExecutionProvider', self.trt_ep_options),
             'CPUExecutionProvider'
         ]       
@@ -257,6 +270,11 @@ class ModelsProcessor:
             # QApplication.processEvents()
             # if not is_file_exists(self.models_path[model_name]):
             #     download_file(model_name, self.models_path[model_name], self.models_data[model_name]['hash'], self.models_data[model_name]['url'])
+            providers = self.providers
+            if 'ArcFace' in model_name:
+                # cuDNN frontend rejects the arcface convs (Conv_19) on Turing with any
+                # algo search except DEFAULT; keep the fast HEURISTIC for everything else.
+                providers = [(p[0], {**p[1], 'cudnn_conv_algo_search': 'DEFAULT'}) if isinstance(p, tuple) and p[0] == 'CUDAExecutionProvider' else p for p in providers]
             if session_options is None:
                 model_instance = onnxruntime.InferenceSession(model_path, providers=providers)
             else:
@@ -363,7 +381,7 @@ class ModelsProcessor:
             case "TensorRT" | "TensorRT-Engine":
                 providers = [
                                 ('TensorrtExecutionProvider', self.trt_ep_options),
-                                'CUDAExecutionProvider',
+                                ('CUDAExecutionProvider', CUDA_EP_OPTIONS),
                                 'CPUExecutionProvider'
                             ]
                 self.device = 'cuda'
@@ -378,7 +396,7 @@ class ModelsProcessor:
                 self.device = 'cpu'
             case "CUDA":
                 providers = [
-                                'CUDAExecutionProvider',
+                                ('CUDAExecutionProvider', CUDA_EP_OPTIONS),
                                 'CPUExecutionProvider'
                             ]
                 self.device = 'cuda'

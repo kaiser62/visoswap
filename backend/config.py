@@ -7,7 +7,7 @@ import sys
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import AliasChoices, Field, field_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -17,6 +17,13 @@ def _default_cors_origins() -> str:
     """Vite dev server origins, tracking `FRONTEND_PORT` when one is assigned."""
     port = os.environ.get("FRONTEND_PORT", "5173")
     return f"http://localhost:{port},http://127.0.0.1:{port}"
+
+
+
+def _auto_concurrency() -> int:
+    from backend.services.hardware import auto_concurrency
+
+    return auto_concurrency(4)
 
 
 class Settings(BaseSettings):
@@ -78,7 +85,7 @@ class Settings(BaseSettings):
     # collapsed to under 1 fps at 8 — past four the GPU thrashes and the run is
     # worse than single-threaded. Four sustains ~18 generated fps end to end
     # (decode 7ms, swap 64ms, jpeg 23ms per frame).
-    generation_concurrency: int = Field(default=4, ge=1, le=32)
+    generation_concurrency: int = Field(default_factory=lambda: _auto_concurrency(), ge=1, le=32)
     default_interval: float = Field(default=5.0, gt=0)
     default_lookahead: float = Field(default=120.0, gt=0)
     max_retries: int = Field(default=2, ge=0)
@@ -120,12 +127,40 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     cors_origins: str = _default_cors_origins()
     max_upload_bytes: int = 8 * 1024**3
+    # Shared secret for the HTTP API and WebSockets (backend/auth.py). Empty =
+    # auth off. repr=False keeps it out of any logged/printed Settings.
+    api_key: str = Field(
+        default="", validation_alias=AliasChoices("VISOSWAP_API_KEY"), repr=False
+    )
+    #: Refuse to boot without a key. Off by default because LAN/dev runs are
+    #: keyless; set it on any backend exposed through a tunnel, where "auth off"
+    #: means anyone with the URL can drive the GPU.
+    require_api_key: bool = Field(
+        default=False, validation_alias=AliasChoices("VISOSWAP_REQUIRE_API_KEY")
+    )
+    #: Consecutive generator-bind failures across all workers before the project
+    #: is failed with a visible error instead of retrying forever (see
+    #: backend/workers/generation_worker.py).
+    max_bind_failures: int = Field(default=3, alias="VISOSWAP_MAX_BIND_FAILURES")
 
     enable_ytdlp: bool = True
 
     # Binaries
     ffmpeg_bin: str = "ffmpeg"
     ffprobe_bin: str = "ffprobe"
+
+    @field_validator("api_key", mode="before")
+    @classmethod
+    def _strip_api_key(cls, v: object) -> str:
+        # Pasted secrets routinely carry a trailing newline.
+        key = "" if v is None else str(v).strip()
+        # Header and cookie values are latin-1 on the wire; a non-ASCII key could
+        # never round-trip reliably between clients, so refuse it up front.
+        if not key.isascii() or not key.isprintable() or any(c in key for c in ' ;,"\\'):
+            raise ValueError(
+                "VISOSWAP_API_KEY must be printable ASCII without spaces, ; , \" or \\"
+            )
+        return key
 
     @field_validator("default_backend")
     @classmethod
@@ -215,6 +250,23 @@ class Settings(BaseSettings):
     @property
     def faces_dir(self) -> Path:
         return self.data_dir / "faces"
+
+    @model_validator(mode="after")
+    def _require_api_key_when_asked(self) -> "Settings":
+        """Refuse a keyless boot when the operator said a key is mandatory.
+
+        A backend behind a tunnel with no key lets anyone who finds the URL drive
+        the GPU. The flag is off by default so LAN and test runs stay keyless, and
+        it is deliberately a startup refusal rather than a warning: a warning in a
+        notebook log is exactly what gets scrolled past.
+        """
+        if self.require_api_key and not self.api_key:
+            raise ValueError(
+                "VISOSWAP_REQUIRE_API_KEY is set but VISOSWAP_API_KEY is empty: "
+                "this backend would be reachable without a key. Set a key, or "
+                "unset VISOSWAP_REQUIRE_API_KEY to allow keyless access."
+            )
+        return self
 
 
 @lru_cache

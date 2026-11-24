@@ -4,6 +4,8 @@
 # See NOTICE for vendoring provenance and LICENSE for the full GPLv3 text.
 
 from visoswap.processors.face_detectors import DETECT_INPUT_SIZE
+import os
+import time
 import traceback
 from typing import TYPE_CHECKING
 import threading
@@ -26,6 +28,54 @@ if TYPE_CHECKING:
 
 torchvision.disable_beta_transforms_warning()
 
+class StageProfiler:
+    """Opt-in per-stage timing: VISOSWAP_PROFILE=1 logs mean ms per stage every 50 frames.
+
+    Synchronises CUDA at every mark so GPU work is attributed to the stage that queued
+    it; that slows the pipeline a little, so leave it off for real benchmarks.
+    """
+    enabled = os.environ.get("VISOSWAP_PROFILE") == "1"
+    _lock = threading.Lock()
+    _sums: dict = {}
+    _frames = 0
+
+    def __init__(self):
+        self._t = None
+        self._acc = {}
+
+    def start(self):
+        if self.enabled:
+            self._sync()
+            self._t = time.perf_counter()
+
+    def mark(self, name):
+        if self._t is None:
+            return
+        self._sync()
+        now = time.perf_counter()
+        self._acc[name] = self._acc.get(name, 0.0) + (now - self._t)
+        self._t = now
+
+    @staticmethod
+    def _sync():
+        if torch.cuda.is_available():
+            torch.cuda.synchronize()
+
+    def finish(self):
+        if self._t is None:
+            return
+        cls = StageProfiler
+        with cls._lock:
+            for k, v in self._acc.items():
+                cls._sums[k] = cls._sums.get(k, 0.0) + v
+            cls._frames += 1
+            if cls._frames % 50 == 0:
+                total = sum(cls._sums.values())
+                parts = " ".join("%s=%.1f" % (k, v * 1000.0 / cls._frames) for k, v in cls._sums.items())
+                print("[PROFILE] frames=%d total=%.1fms %s interp=%s" % (cls._frames, total * 1000.0 / cls._frames, parts, DetectionInterpolator.stats), flush=True)
+        self._t = None
+
+
 class DetectionInterpolator:
     """Skip RetinaFace on frames bracketed by two nearby real detections.
 
@@ -37,11 +87,39 @@ class DetectionInterpolator:
     Shared across engines (workers) in the process, keyed by the video.
     """
 
-    MAX_GAP = 4          # frames between the bracketing detections
+    MAX_GAP = 8          # frames between the bracketing detections
     MAX_MOVE = 0.03      # of image width, per landmark
     MAX_ENTRIES = 1024   # per key
     _lock = threading.Lock()
     _store: dict = {}
+    _emb: dict = {}
+    stats = {'hit': 0, 'nobracket': 0, 'multi': 0, 'motion': 0, 'scale': 0}
+    MAX_MOVE_FACE = 0.4  # of the face bbox width, per landmark, across the bracket
+
+    EMB_GAP = 12         # frames an embedding stays reusable if the face barely moved
+
+    @classmethod
+    def record_emb(cls, key, frame, emb, kps5):
+        with cls._lock:
+            d = cls._emb.setdefault(key, {})
+            if len(d) >= cls.MAX_ENTRIES:
+                d.pop(next(iter(d)))
+            d[frame] = (emb, np.asarray(kps5, dtype=np.float32))
+
+    @classmethod
+    def lookup_emb(cls, key, frame, kps5, width):
+        """Embedding of the nearest recognised frame, if its face sat in the same place."""
+        with cls._lock:
+            d = cls._emb.get(key)
+            if not d:
+                return None
+            near = min(d, key=lambda f: abs(f - frame))
+            if abs(near - frame) > cls.EMB_GAP:
+                return None
+            emb, k = d[near]
+        if np.abs(np.asarray(kps5, dtype=np.float32) - k).max() > cls.MAX_MOVE * width:
+            return None
+        return emb
 
     @classmethod
     def lookup(cls, key, frame, width):
@@ -52,13 +130,22 @@ class DetectionInterpolator:
             lo = max((f for f in d if f < frame), default=None)
             hi = min((f for f in d if f > frame), default=None)
             if lo is None or hi is None or hi - lo > cls.MAX_GAP:
+                cls.stats['nobracket'] += 1
                 return None
             a, b = d[lo], d[hi]
         t = (frame - lo) / (hi - lo)
         if any(len(x[1]) != 1 for x in (a, b)):
+            cls.stats['multi'] += 1
             return None
-        if np.abs(a[1] - b[1]).max() > cls.MAX_MOVE * width:
+        wa = float(a[0][0][2] - a[0][0][0])
+        wb = float(b[0][0][2] - b[0][0][0])
+        if wa <= 0 or wb <= 0 or not 0.8 <= wa / wb <= 1.25:
+            cls.stats['scale'] += 1
             return None
+        if np.abs(a[1] - b[1]).max() > cls.MAX_MOVE_FACE * max(wa, wb):
+            cls.stats['motion'] += 1
+            return None
+        cls.stats['hit'] += 1
         return tuple(x0 + (x1 - x0) * t for x0, x1 in zip(a, b))
 
     @classmethod
@@ -121,6 +208,8 @@ class FrameWorker(threading.Thread):
     
     # @misc_helpers.benchmark
     def process_frame(self):
+        prof = self._prof = StageProfiler()
+        prof.start()
         # Load frame into VRAM
         img = torch.from_numpy(self.frame.astype('uint8')).to(self.models_processor.device) #HxWxc
         img = img.permute(2,0,1)#cxHxW
@@ -157,6 +246,7 @@ class FrameWorker(threading.Thread):
 
             # det_scale = torch.div(new_height, img_y)
 
+        prof.mark('upload')
         control = self.context.control.copy()
         # Rotate the frame
         if control['ManualRotationEnableToggle']:
@@ -183,18 +273,28 @@ class FrameWorker(threading.Thread):
         if interp is not None:
             bboxes, kpss_5, kpss = interp
         else:
-            bboxes, kpss_5, kpss = self.models_processor.run_detect(img, control['DetectorModelSelection'], max_num=control['MaxFacesToDetectSlider'], score=control['DetectorScoreSlider']/100.0, input_size=(DETECT_INPUT_SIZE, DETECT_INPUT_SIZE), use_landmark_detection=use_landmark_detection, landmark_detect_mode=landmark_detect_mode, landmark_score=control["LandmarkDetectScoreSlider"]/100.0, from_points=from_points, rotation_angles=[0] if not control["AutoRotationToggle"] else [0, 90, 180, 270])
+            bboxes, kpss_5, kpss = self.models_processor.run_detect(img, control['DetectorModelSelection'], max_num=control['MaxFacesToDetectSlider'], score=control['DetectorScoreSlider']/100.0, input_size=(512, 512), use_landmark_detection=use_landmark_detection, landmark_detect_mode=landmark_detect_mode, landmark_score=control["LandmarkDetectScoreSlider"]/100.0, from_points=from_points, rotation_angles=[0] if not control["AutoRotationToggle"] else [0, 90, 180, 270])
             if dkey is not None and len(kpss_5) == 1:
                 DetectionInterpolator.record(dkey, self.frame_number, bboxes, kpss_5, kpss)
         
+        prof.mark('detect')
         det_faces_data = []
         if len(kpss_5)>0:
             for i in range(kpss_5.shape[0]):
                 face_kps_5 = kpss_5[i]
                 face_kps_all = kpss[i]
-                face_emb, _ = self.models_processor.run_recognize_direct(img, face_kps_5, control['SimilarityTypeSelection'], control['RecognitionModelSelection'])
+                face_emb = None
+                ekey = None
+                if dkey is not None and kpss_5.shape[0] == 1:
+                    ekey = dkey + (control['RecognitionModelSelection'], control['SimilarityTypeSelection'])
+                    face_emb = DetectionInterpolator.lookup_emb(ekey, self.frame_number, face_kps_5, img.shape[2])
+                if face_emb is None:
+                    face_emb, _ = self.models_processor.run_recognize_direct(img, face_kps_5, control['SimilarityTypeSelection'], control['RecognitionModelSelection'])
+                    if ekey is not None and interp is None:
+                        DetectionInterpolator.record_emb(ekey, self.frame_number, face_emb, face_kps_5)
                 det_faces_data.append({'kps_5': face_kps_5, 'kps_all': face_kps_all, 'embedding': face_emb, 'bbox': bboxes[i]})
 
+        prof.mark('recognize')
         compare_mode = self.is_compare_mode()
         if det_faces_data:
             # Loop through target faces to see if they match our found face embeddings
@@ -225,6 +325,7 @@ class FrameWorker(threading.Thread):
                                 if self.context.edit_faces_enabled:
                                     img = self.swap_edit_face_core(img, fface['kps_all'], parameters, control)
 
+        prof.mark('swap')
         if control['ManualRotationEnableToggle']:
             img = v2.functional.rotate(img, angle=-control['ManualRotationAngleSlider'], interpolation=v2.InterpolationMode.BILINEAR, expand=True)
 
@@ -242,8 +343,11 @@ class FrameWorker(threading.Thread):
         if control['FrameEnhancerEnableToggle'] and not compare_mode:
             img = self.enhance_core(img, control=control)
 
+        prof.mark('post')
         img = img.permute(1,2,0)
         img = img.cpu().numpy()
+        prof.mark('download')
+        prof.finish()
         # RGB to BGR
         return img[..., ::-1]
     
@@ -626,6 +730,8 @@ class FrameWorker(threading.Thread):
         # Grab 512 face from image and create 256 and 128 copys
         original_face_512, original_face_384, original_face_256, original_face_128 = self.get_transformed_and_scaled_faces(tform, img)
         original_faces = (original_face_512, original_face_384, original_face_256, original_face_128)
+        _prof = getattr(self, '_prof', None)
+        if _prof: _prof.mark('sw_prep')
         dim=1
         if (s_e is not None and len(s_e) > 0) or (swapper_model == 'DeepFaceLive (DFM)' and dfm_model):
 
@@ -654,6 +760,7 @@ class FrameWorker(threading.Thread):
                 prev_face = torch.div(swap, 255.)
                 prev_face = prev_face.permute(1, 2, 0)
 
+        if _prof: _prof.mark('sw_model')
         if parameters['StrengthEnableToggle']:
             if itex == 0:
                 swap = original_face_512.clone()
@@ -789,6 +896,7 @@ class FrameWorker(threading.Thread):
             gaussian_blur = transforms.GaussianBlur(kernel_size=kernel_size, sigma=sigma)
             swap = gaussian_blur(swap)
 
+        if _prof: _prof.mark('sw_masks')
         # Add blur to swap_mask results
         gauss = transforms.GaussianBlur(parameters['OverallMaskBlendAmountSlider'] * 2 + 1, (parameters['OverallMaskBlendAmountSlider'] + 1) * 0.2)
         swap_mask = gauss(swap_mask)
