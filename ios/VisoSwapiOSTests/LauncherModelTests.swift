@@ -140,6 +140,14 @@ struct LauncherModelTests {
         #expect(refusing.key(for: LauncherModel.tokenAccount) == nil)
     }
 
+    @Test func savingAnEmptyTokenRemovesIt() {
+        let keys = MemoryKeyStore()
+        let (m, _, _) = makeModel(keys: keys)
+        #expect(m.hasToken)
+        m.saveToken("")
+        #expect(!m.hasToken && keys.key(for: LauncherModel.tokenAccount) == nil && m.problem == .notConfigured)
+    }
+
     @Test func tokenIsMaskedInTheAppLog() {
         let (m, _, _) = makeModel(token: nil, keys: MemoryKeyStore(failing: true))
         m.saveToken("tok-LOGCHECK-123456")

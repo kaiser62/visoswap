@@ -185,21 +185,30 @@ private struct LauncherCard: View {
             controlButtons(VStackLayout(alignment: .leading, spacing: 8))
         }
         .buttonStyle(.bordered)
-        .controlSize(.large)
+        .controlSize(.regular)
         .font(.footnote.weight(.semibold))
+    }
+
+    /// Bordered button whose label carries the extra height, so the whole 44 pt is tappable.
+    private func control(_ title: LocalizedStringKey, _ symbol: String, role: ButtonRole? = nil, iconOnly: Bool = false,
+                         action: @escaping () -> Void) -> some View {
+        Button(role: role, action: action) {
+            Group {
+                if iconOnly { Label(title, systemImage: symbol).labelStyle(.iconOnly) } else { Label(title, systemImage: symbol) }
+            }
+            .frame(minHeight: 28)
+        }
     }
 
     private func controlButtons<L: Layout>(_ layout: L) -> some View {
         layout {
-            Button("Start", systemImage: "play.fill") { options = .init(target: target, restart: false) }
+            control("Start", "play.fill") { options = .init(target: target, restart: false) }
                 .disabled(info == nil || working || info?.state == "healthy" || info?.state == "running")
-            Button("Restart", systemImage: "arrow.clockwise") { options = .init(target: target, restart: true) }
+            control("Restart", "arrow.clockwise") { options = .init(target: target, restart: true) }
                 .disabled(working || info == nil)
-            Button("Stop", systemImage: "stop.fill", role: .destructive) { confirmStop = target }
+            control("Stop", "stop.fill", role: .destructive) { confirmStop = target }
                 .disabled(info == nil || working || info?.state == "down")
-            Button("Logs", systemImage: "text.alignleft") { logTarget = target }
-                .labelStyle(.iconOnly)
-                .frame(minHeight: 44)
+            control("Logs", "text.alignleft", iconOnly: true) { logTarget = target }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

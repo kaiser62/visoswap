@@ -39,8 +39,11 @@ struct LauncherSettingsSheet: View {
                     Text("Dashboard token")
                 } footer: {
                     Text(model.hasToken && token.isEmpty
-                         ? "A token is saved in the Keychain. Type a new one to replace it, or save an empty field to remove it."
+                         ? "A token is saved in the Keychain. Type a new one to replace it, or remove it."
                          : "Stored in the Keychain on this phone. It is never written to a file or the log.")
+                }
+                if model.hasToken {
+                    Section { Button("Remove saved token", role: .destructive) { model.saveToken(""); token = "" } }
                 }
                 if let note = model.tokenStorageNote {
                     Section { Label(note, systemImage: "exclamationmark.triangle.fill").font(.footnote).foregroundStyle(.vsWarn) }
