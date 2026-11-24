@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VisoSwap iOS mockup B</title>
+<style>
+/* Option B: a fresh native iOS design: large titles, grouped inset lists, sheets, a system tab bar,
+   and iOS system colours in light and dark. Same six screens and the same data as option A.
+   All numbers are illustrative. */
+:root{
+  --bg:#f2f2f7; --cell:#ffffff; --sep:#c6c6c8; --text:#000000; --sec:#6c6c70; --tint:#0a84ff;
+  --green:#34c759; --red:#ff3b30; --orange:#ff9500; --fill:#e5e5ea; --page:#d9d9de; --bar:rgba(249,249,249,.94);
+  --video1:#2b3a44; --video2:#11161a;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#000000; --cell:#1c1c1e; --sep:#38383a; --text:#ffffff; --sec:#98989f; --tint:#0a84ff;
+    --green:#30d158; --red:#ff453a; --orange:#ff9f0a; --fill:#2c2c2e; --page:#111113; --bar:rgba(22,22,24,.94);
+  }
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;background:var(--page);color:var(--text);padding:24px 16px}
+h1.page{font-size:18px;margin-bottom:4px}
+.lede{font-size:13px;color:var(--sec);margin-bottom:20px;max-width:900px}
+.grid{display:flex;flex-wrap:wrap;gap:28px}
+figure{display:flex;flex-direction:column;gap:8px}
+figcaption{font-size:13px;font-weight:600;color:var(--sec)}
+.phone{box-sizing:content-box;width:390px;height:844px;border-radius:48px;border:10px solid #000;background:var(--bg);overflow:hidden;position:relative;display:flex;flex-direction:column;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+.sb{height:47px;flex:none;display:flex;justify-content:space-between;align-items:flex-end;padding:0 30px 6px;font-size:15px;font-weight:600}
+.nav{flex:none;display:flex;justify-content:space-between;align-items:center;padding:4px 16px 0;font-size:17px;color:var(--tint);min-height:32px}
+.nav b{color:var(--text);font-weight:600}
+.lt{font-size:34px;font-weight:700;padding:2px 16px 8px;letter-spacing:.2px}
+.body{flex:1;overflow:hidden;padding:0 16px 12px;display:flex;flex-direction:column;gap:18px}
+.sec h4{font-size:13px;font-weight:400;color:var(--sec);text-transform:uppercase;margin:0 16px 6px}
+.sec .foot{font-size:12px;color:var(--sec);margin:6px 16px 0}
+.list{background:var(--cell);border-radius:12px;overflow:hidden}
+.cell{display:flex;align-items:center;gap:12px;padding:11px 16px;font-size:16px;position:relative;min-height:44px}
+.cell+.cell::before{content:"";position:absolute;top:0;left:16px;right:0;border-top:.5px solid var(--sep)}
+.cell .grow{flex:1;min-width:0}
+.cell .sub{display:block;font-size:13px;color:var(--sec);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cell .val{color:var(--sec);font-size:16px}
+.chev::after{content:"›";color:var(--sec);font-size:22px;line-height:1;margin-left:4px}
+.check{color:var(--tint);font-weight:700}
+.dot{width:10px;height:10px;border-radius:50%;flex:none}
+.g{background:var(--green)}.r{background:var(--red)}.o{background:var(--orange)}
+.cg{color:var(--green)}.cr{color:var(--red)}.co{color:var(--orange)}.ct{color:var(--tint)}
+.btnp{display:block;text-align:center;background:var(--tint);color:#fff;border-radius:14px;padding:14px;font-size:17px;font-weight:600}
+.btns{display:block;text-align:center;background:var(--fill);color:var(--tint);border-radius:14px;padding:14px;font-size:17px;font-weight:600}
+.btnd{color:var(--red)}
+.row2{display:flex;gap:10px}.row2>*{flex:1}
+.seg{display:flex;background:var(--fill);border-radius:9px;padding:2px}
+.seg span{flex:1;text-align:center;font-size:13px;padding:6px 2px;border-radius:7px;color:var(--text)}
+.seg .on{background:var(--cell);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.15)}
+.thumb{width:44px;height:44px;border-radius:10px;background:linear-gradient(135deg,var(--video1),var(--video2));flex:none}
+.face{width:56px;height:56px;border-radius:50%;background:radial-gradient(circle at 50% 38%,#e0b89a 0 26%,transparent 27%),radial-gradient(circle at 50% 100%,#6b7f8c 0 45%,transparent 46%),var(--fill);flex:none;border:3px solid transparent}
+.face.on{border-color:var(--tint)}
+.facerow{display:flex;gap:12px;padding:12px 16px;align-items:center}
+.plus{width:56px;height:56px;border-radius:50%;background:var(--fill);color:var(--tint);display:flex;align-items:center;justify-content:center;font-size:26px}
+.video{position:relative;aspect-ratio:16/9;background:linear-gradient(135deg,var(--video1),var(--video2))}
+.video .orig{position:absolute;left:42%;top:18%;width:16%;height:30%;border-radius:50%;background:#c9a083}
+.video .ov{position:absolute;left:38%;top:12%;width:24%;height:44%;border:2px dashed #0a84ff;border-radius:12px;background:rgba(10,132,255,.18)}
+.video .tag{position:absolute;left:10px;bottom:10px;font-size:11px;color:#fff;background:rgba(0,0,0,.55);padding:3px 8px;border-radius:8px}
+.ring{width:120px;height:120px;border-radius:50%;margin:4px auto;background:conic-gradient(var(--tint) 0 86%,var(--fill) 86% 100%);display:flex;align-items:center;justify-content:center}
+.ring div{width:96px;height:96px;border-radius:50%;background:var(--cell);display:flex;flex-direction:column;align-items:center;justify-content:center}
+.ring b{font-size:26px}.ring span{font-size:11px;color:var(--sec)}
+.prog{height:6px;border-radius:3px;background:var(--fill);overflow:hidden;display:flex}
+.prog i{display:block;height:100%}
+.scrub{position:relative;height:26px;margin:0 4px}
+.scrub .trk{position:absolute;left:0;right:0;top:11px;height:4px;border-radius:2px;background:rgba(255,255,255,.25)}
+.scrub .gen{position:absolute;top:11px;height:4px;border-radius:2px;background:rgba(255,255,255,.55)}
+.scrub .play{position:absolute;top:11px;height:4px;border-radius:2px;background:#fff}
+.scrub .head{position:absolute;top:5px;width:16px;height:16px;border-radius:50%;background:#fff;margin-left:-8px;box-shadow:0 1px 4px rgba(0,0,0,.4)}
+.scrub .ahead{position:absolute;top:2px;width:3px;height:22px;border-radius:2px;background:var(--orange)}
+.dark{background:#000;color:#fff}
+.tabs{flex:none;display:flex;justify-content:space-around;border-top:.5px solid var(--sep);background:var(--bar);padding:7px 4px 28px}
+.tabs span{flex:1;text-align:center;font-size:10px;color:var(--sec);font-weight:500}
+.tabs span::before{content:"";display:block;width:24px;height:22px;margin:0 auto 2px;background:currentColor;border-radius:6px;opacity:.85}
+.tabs .on{color:var(--tint)}
+.sheet{position:absolute;left:0;right:0;bottom:0;top:58px;background:var(--bg);border-radius:12px 12px 0 0;box-shadow:0 -4px 20px rgba(0,0,0,.25);display:flex;flex-direction:column}
+.grab{width:36px;height:5px;border-radius:3px;background:var(--sep);margin:6px auto 0}
+.dim{position:absolute;inset:0;background:rgba(0,0,0,.35)}
+.note{font-size:12px;color:var(--sec)}
+.toggle{width:51px;height:31px;border-radius:16px;background:var(--green);position:relative;flex:none}
+.toggle::after{content:"";position:absolute;right:2px;top:2px;width:27px;height:27px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.badge{font-size:11px;font-weight:600;border-radius:6px;padding:2px 6px;background:var(--fill);color:var(--orange);margin-left:6px}
+.ctrl{display:flex;justify-content:space-around;align-items:center;padding:6px 0 0;font-size:15px;color:#fff}
+.ctrl .pp{font-size:30px}
+</style>
+</head>
+<body>
+<h1 class="page">Option B: native iOS style</h1>
+<p class="lede">A fresh native design using standard iOS patterns: tabs for Studio, Faces, Results and Backends, large titles, grouped lists, sheets for new projects and backend settings, and a full-width dark player. The screens and data match option A. Numbers are examples. Your device's light/dark setting picks the theme.</p>
+<div class="grid">
+
+<!-- 1. Backends -->
+<figure><figcaption>1. Backends tab</figcaption>
+<div class="phone">
+  <div class="sb"><span>9:41</span><span>5G 87%</span></div>
+  <div class="nav"><span>Edit</span><span>＋</span></div>
+  <div class="lt">Backends</div>
+  <div class="body">
+    <div class="sec"><h4>Cloud GPU</h4><div class="list">
+      <div class="cell"><span class="dot g"></span><div class="grow">Kaggle (swap)<span class="sub">swap.basic.int.eu.org · 2× T4 · 142 ms</span></div><span class="check">✓</span></div>
+      <div class="cell chev"><span class="dot r"></span><div class="grow">Colab (clswap)<span class="sub cr">Kernel stopped (Cloudflare 1033)</span></div></div>
+    </div><p class="foot">Kernels stop after about 90 minutes. Results are lost when that happens.</p></div>
+    <div class="sec"><h4>Local network</h4><div class="list">
+      <div class="cell chev"><span class="dot g"></span><div class="grow">Mac local<span class="sub">studio-mac.local:8000 · CoreML · 18 ms</span></div></div>
+      <div class="cell chev"><span class="dot o"></span><div class="grow">Windows PC<span class="sub co">192.168.1.109:8000 · Wrong access key (401)</span></div></div>
+    </div></div>
+    <div class="sec"><h4>Custom</h4><div class="list">
+      <div class="cell"><div class="grow"><span class="sub" style="font-size:16px">https://my-tunnel.example.com</span></div><span class="ct">Add</span></div>
+    </div><p class="foot">Health is checked every 15 s while this screen is open.</p></div>
+  </div>
+  <div class="tabs"><span>Studio</span><span>Faces</span><span>Results</span><span class="on">Backends</span></div>
+</div></figure>
+
+<!-- 2. New project sheet -->
+<figure><figcaption>2. New project (sheet)</figcaption>
+<div class="phone">
+  <div class="sb"><span>9:41</span><span>5G 87%</span></div>
+  <div class="dim"></div>
+  <div class="sheet">
+    <div class="grab"></div>
+    <div class="nav"><span>Cancel</span><b>New Project</b><span style="font-weight:600">Start</span></div>
+    <div class="body" style="padding-top:12px">
+      <div class="sec"><h4>Target video</h4><div class="list">
+        <div class="cell chev"><span class="thumb"></span><div class="grow">IMG_4821.MOV<span class="sub">2:30 · 4K HEVC · 412 MB</span></div></div>
+      </div></div>
+      <div class="sec"><h4>Upload quality</h4><div class="list">
+        <div class="cell" style="opacity:.45"><div class="grow">Original<span class="sub">412 MB · LAN backends only</span></div></div>
+        <div class="cell"><div class="grow">720p<span class="sub">≈ 77 MB · upload ≈ 50 s</span></div><span class="check">✓</span></div>
+        <div class="cell"><div class="grow">480p<span class="sub">≈ 36 MB · upload ≈ 25 s</span></div></div>
+      </div><p class="foot">Tunnel backends accept up to 100 MB. Sizes are estimates.</p></div>
+      <div class="sec"><h4>Source face</h4><div class="list"><div class="facerow"><span class="face on"></span><span class="face"></span><span class="face"></span><span class="plus">＋</span></div></div>
+        <p class="foot">The main face in the video is picked for you.</p></div>
+      <div class="sec"><h4>Mode</h4><div class="seg"><span class="on">Live</span><span>Interval</span><span>Export</span></div></div>
+    </div>
+  </div>
+</div></figure>
+
+<!-- 3. Generating -->
+<figure><figcaption>3. Generating / buffering</figcaption>
+<div class="phone">
+  <div class="sb"><span>9:41</span><span>5G 87%</span></div>
+  <div class="nav"><span>‹ Projects</span><span>Stop</span></div>
+  <div class="lt">IMG_4821</div>
+  <div class="body">
+    <div class="list" style="padding:14px 16px">
+      <div class="ring"><div><b>86%</b><span>312 of 365</span></div></div>
+      <p class="note" style="text-align:center;margin-top:6px">Live · Kaggle (swap) · upload done</p>
+    </div>
+    <div class="sec"><h4>Buffer</h4><div class="list" style="padding:12px 16px">
+      <div style="display:flex;justify-content:space-between;font-size:15px"><span>Ahead of playhead</span><b class="co">8.2 s of 15 s</b></div>
+      <div class="prog" style="margin-top:8px"><i style="width:55%;background:var(--orange)"></i></div>
+      <p class="note" style="margin-top:6px">Pause playback to let the buffer fill.</p>
+    </div></div>
+    <div class="sec"><h4>Queue</h4><div class="list">
+      <div class="cell"><div class="grow">Speed</div><span class="val">6.8 fps · 0.59 s/frame</span></div>
+      <div class="cell"><div class="grow">Pending</div><span class="val">48</span></div>
+      <div class="cell"><div class="grow">Processing</div><span class="val">4</span></div>
+      <div class="cell chev"><div class="grow cr">Failed</div><span class="val">1 · Retry</span></div>
+    </div></div>
+    <div class="row2"><span class="btns">Watch</span><span class="btns btnd">Force Stop</span></div>
+  </div>
+  <div class="tabs"><span class="on">Studio</span><span>Faces</span><span>Results</span><span>Backends</span></div>
+</div></figure>
+
+<!-- 4. Player -->
+<figure><figcaption>4. Player (full width, dark)</figcaption>
+<div class="phone dark">
+  <div class="sb" style="color:#fff"><span>9:41</span><span>5G 87%</span></div>
+  <div class="nav" style="color:#fff"><span>Done</span><span>Swap ◉</span></div>
+  <div style="flex:1;display:flex;flex-direction:column;justify-content:center;gap:14px">
+    <div class="video"><span class="orig"></span><span class="ov"></span><span class="tag">Swapped · 0:42.40</span></div>
+    <div style="padding:0 16px">
+      <div class="scrub"><span class="trk"></span><span class="gen" style="left:0;width:34%"></span><span class="play" style="left:0;width:28%"></span><span class="ahead" style="left:34%"></span><span class="head" style="left:28%"></span></div>
+      <div style="display:flex;justify-content:space-between;font-size:12px;color:#aaa"><span>0:42</span><span style="color:#ff9f0a">+8.2 s ready</span><span>−1:48</span></div>
+      <div class="ctrl"><span>↺ 5</span><span>◂◂</span><span class="pp">❚❚</span><span>▸▸</span><span>5 ↻</span></div>
+      <div style="display:flex;justify-content:space-between;font-size:13px;color:#aaa;margin-top:18px"><span>Muted</span><span>Live · 318 frames</span><span>Mark In / Out</span></div>
+    </div>
+  </div>
+  <div style="height:34px"></div>
+</div></figure>
+
+<!-- 5. Result -->
+<figure><figcaption>5. Result / export</figcaption>
+<div class="phone">
+  <div class="sb"><span>9:41</span><span>5G 87%</span></div>
+  <div class="nav"><span></span><span>Select</span></div>
+  <div class="lt">Results</div>
+  <div class="body">
+    <div class="list"><div class="video" style="border-radius:12px 12px 0 0"><span class="orig" style="background:#0a84ff;opacity:.6"></span><span class="tag">IMG_4821 · Face 1</span></div>
+      <div class="cell"><div class="grow">Complete<span class="sub">74.8 MB · 2:30 · downloaded</span></div><span class="cg">✓</span></div>
+    </div>
+    <div class="row2"><span class="btnp">Save to Photos</span><span class="btns">Share…</span></div>
+    <div class="sec"><h4>Takes on Kaggle (swap)</h4><div class="list">
+      <div class="cell chev"><div class="grow">IMG_4821 · Face 1<span class="sub">74.8 MB · today 14:02</span></div></div>
+      <div class="cell chev"><div class="grow">beach_clip · Face 2<span class="badge">Partial</span><span class="sub">21.3 MB · stopped early</span></div></div>
+      <div class="cell chev"><div class="grow">interview · Face 1<span class="sub">132 MB · today 12:47</span></div></div>
+    </div><p class="foot">Download takes before the kernel stops.</p></div>
+  </div>
+  <div class="tabs"><span>Studio</span><span>Faces</span><span class="on">Results</span><span>Backends</span></div>
+</div></figure>
+
+<!-- 6. Settings -->
+<figure><figcaption>6. Backend settings (pushed from Backends)</figcaption>
+<div class="phone">
+  <div class="sb"><span>9:41</span><span>5G 87%</span></div>
+  <div class="nav"><span>‹ Backends</span><b>Kaggle (swap)</b><span>Save</span></div>
+  <div class="body" style="padding-top:14px">
+    <div class="sec"><h4>Connection</h4><div class="list">
+      <div class="cell"><div class="grow">Name</div><span class="val">Kaggle (swap)</span></div>
+      <div class="cell"><div class="grow">URL</div><span class="val" style="font-size:14px">https://swap.basic.int.eu.org</span></div>
+      <div class="cell"><div class="grow">Access key</div><span class="val">••••••••••</span><span class="ct" style="font-size:14px">Show</span></div>
+    </div><p class="foot">Sent as the X-VisoSwap-Key header and kept in the Keychain on this phone only.</p></div>
+    <div class="sec"><h4>Quality</h4><div class="list">
+      <div class="cell chev"><div class="grow">Default upload quality</div><span class="val">720p</span></div>
+      <div class="cell chev"><div class="grow">Processing scale</div><span class="val">100%</span></div>
+      <div class="cell"><div class="grow">Prefetch frames</div><span class="val">8</span></div>
+    </div></div>
+    <div class="sec"><h4>Playback</h4><div class="list">
+      <div class="cell"><div class="grow">Start muted</div><span class="toggle"></span></div>
+      <div class="cell"><div class="grow">Keep screen awake</div><span class="toggle"></span></div>
+    </div></div>
+    <div class="list"><div class="cell"><div class="grow ct" style="text-align:center">Test Connection</div></div><div class="cell"><div class="grow cr" style="text-align:center">Delete Backend</div></div></div>
+  </div>
+  <div class="tabs"><span>Studio</span><span>Faces</span><span>Results</span><span class="on">Backends</span></div>
+</div></figure>
+
+</div>
+</body>
+</html>

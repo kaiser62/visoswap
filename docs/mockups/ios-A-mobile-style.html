@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VisoSwap iOS mockup A</title>
+<style>
+/* Option A: follows the /mobile web page (frontend/src/mobile/*.tsx, palette from frontend/src/index.css @theme).
+   /mobile is dark-only; the light palette below is an extrapolation. Backends and Settings screens do not exist
+   in /mobile and are extrapolated in the same visual language. All numbers are illustrative. */
+:root{
+  --bg:#f4f7f9; --card:#ffffff; --raised:#eef3f6; --line:#d3dde3; --text:#0f1a20; --muted:#5d707b;
+  --accent:#1a9db1; --active:#d6f0f4; --good:#2e9e5f; --bad:#d4503f; --warn:#c98a12; --page:#dfe6ea;
+  --video1:#2b3a44; --video2:#151d23;
+}
+@media (prefers-color-scheme: dark){
+  :root{
+    --bg:#090c0f; --card:#11171c; --raised:#182129; --line:#293640; --text:#e7eef2; --muted:#8da1ad;
+    --accent:#32bbd0; --active:#153b43; --good:#5dcc8b; --bad:#ef7265; --warn:#e5b04a; --page:#05070a;
+  }
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--page);color:var(--text);padding:24px 16px}
+h1{font-size:18px;margin-bottom:4px}
+.lede{font-size:13px;color:var(--muted);margin-bottom:20px;max-width:900px}
+.grid{display:flex;flex-wrap:wrap;gap:28px}
+figure{display:flex;flex-direction:column;gap:8px}
+figcaption{font-size:13px;font-weight:600;color:var(--muted)}
+.phone{box-sizing:content-box;width:390px;height:844px;border-radius:48px;border:10px solid #000;background:var(--bg);overflow:hidden;position:relative;display:flex;flex-direction:column;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+.sb{height:44px;flex:none;display:flex;justify-content:space-between;align-items:flex-end;padding:0 26px 6px;font-size:14px;font-weight:600;background:var(--card)}
+.hdr{flex:none;display:flex;justify-content:space-between;align-items:center;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--card)}
+.proj{border:1px solid var(--line);background:var(--raised);border-radius:8px;padding:5px 10px;max-width:210px}
+.proj b{display:block;font-size:12px}.proj span{display:block;font-size:10px;color:var(--muted)}
+.pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:4px 10px;font-size:11px;font-weight:500;border:1px solid var(--line);background:var(--raised);color:var(--muted)}
+.pill.live{border-color:color-mix(in srgb,var(--accent) 40%,transparent);background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent)}
+.dot{width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+.body{flex:1;overflow:hidden;padding:12px;display:flex;flex-direction:column;gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px}
+.card h3{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin-bottom:8px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.small{font-size:11px;color:var(--muted)}
+.btn{display:block;text-align:center;border-radius:12px;padding:10px;font-size:13px;font-weight:700;border:1px solid var(--line);background:var(--raised);color:var(--text)}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:var(--bg)}
+.btn.bad{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 45%,transparent)}
+.btns{display:flex;gap:8px}.btns .btn{flex:1}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.seg span{flex:1;text-align:center;font-size:11px;padding:7px 4px;color:var(--muted);border-right:1px solid var(--line)}
+.seg span:last-child{border-right:0}.seg .on{background:var(--active);color:var(--accent);font-weight:700}
+.be{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line)}
+.be:last-child{border-bottom:0}
+.be .dot{margin-top:5px}
+.be b{font-size:13px}.be code{font-size:11px;color:var(--muted);display:block;word-break:break-all}
+.ok{color:var(--good)}.err{color:var(--bad)}.wrn{color:var(--warn)}.acc{color:var(--accent)}
+.sel{border:1px solid var(--accent);border-radius:12px;padding:8px;background:color-mix(in srgb,var(--accent) 8%,transparent)}
+.input{border:1px solid var(--line);background:var(--raised);border-radius:10px;padding:9px 10px;font-size:13px;color:var(--muted)}
+.opt{display:flex;justify-content:space-between;align-items:center;border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:12px;margin-top:6px}
+.opt.on{border-color:var(--accent);background:var(--active)}
+.opt.off{opacity:.5}
+.faces{display:flex;gap:8px}
+.face{width:52px;height:52px;border-radius:12px;background:radial-gradient(circle at 50% 38%,#e0b89a 0 26%,transparent 27%),radial-gradient(circle at 50% 100%,#6b7f8c 0 45%,transparent 46%),var(--raised);border:2px solid transparent}
+.face.on{border-color:var(--accent)}
+.face.add{display:flex;align-items:center;justify-content:center;font-size:22px;color:var(--muted);background:var(--raised);border:1px dashed var(--line)}
+.video{position:relative;aspect-ratio:16/9;border-radius:16px;overflow:hidden;background:linear-gradient(135deg,var(--video1),var(--video2))}
+.video .orig{position:absolute;left:42%;top:18%;width:16%;height:30%;border-radius:50%;background:#c9a083}
+.video .ov{position:absolute;left:38%;top:12%;width:24%;height:44%;border:2px dashed #32bbd0;border-radius:12px;background:rgba(50,187,208,.18)}
+.video .tag{position:absolute;left:8px;top:8px;font-size:10px;color:#e7eef2;background:rgba(0,0,0,.55);padding:3px 7px;border-radius:6px}
+.video .tag2{left:auto;right:8px}
+.scrub{position:relative;height:22px;margin-top:6px}
+.scrub .trk{position:absolute;left:0;right:0;top:9px;height:4px;border-radius:2px;background:var(--line)}
+.scrub .gen{position:absolute;top:9px;height:4px;border-radius:2px;background:color-mix(in srgb,var(--accent) 55%,transparent)}
+.scrub .play{position:absolute;top:9px;height:4px;border-radius:2px;background:var(--accent)}
+.scrub .head{position:absolute;top:4px;width:14px;height:14px;border-radius:50%;background:var(--text);margin-left:-7px}
+.scrub .ahead{position:absolute;top:0;width:2px;height:22px;background:var(--warn)}
+.bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden;display:flex}
+.bar i{display:block;height:100%}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.stat{background:var(--raised);border:1px solid var(--line);border-radius:12px;padding:8px}
+.stat b{display:block;font-size:18px}.stat span{font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.ctrl{display:flex;justify-content:space-around;align-items:center;font-size:13px;color:var(--muted)}
+.ctrl .pp{width:44px;height:44px;border-radius:50%;background:var(--accent);color:var(--bg);display:flex;align-items:center;justify-content:center;font-size:16px}
+.take{display:flex;justify-content:space-between;align-items:center;padding:8px 0;border-bottom:1px solid var(--line);font-size:12px}
+.take:last-child{border-bottom:0}
+.badge{font-size:9px;font-weight:700;border-radius:4px;padding:2px 5px;background:color-mix(in srgb,var(--warn) 20%,transparent);color:var(--warn);margin-left:4px}
+.tabs{flex:none;display:flex;justify-content:space-around;border-top:1px solid var(--line);background:var(--card);padding:8px 4px 26px}
+.tabs span{flex:1;text-align:center;font-size:10px;color:var(--muted)}
+.tabs span::before{content:"";display:block;width:20px;height:20px;margin:0 auto 3px;border:1.7px solid currentColor;border-radius:50%}
+.tabs .on{color:var(--accent);font-weight:700}
+.note{font-size:10px;color:var(--muted);font-style:italic}
+.toggle{width:38px;height:22px;border-radius:11px;background:var(--accent);position:relative;flex:none}
+.toggle::after{content:"";position:absolute;right:2px;top:2px;width:18px;height:18px;border-radius:50%;background:#fff}
+.toggle.offt{background:var(--line)}.toggle.offt::after{right:auto;left:2px}
+</style>
+</head>
+<body>
+<h1>Option A: /mobile style</h1>
+<p class="lede">Same layout, palette and words as the web <code>/mobile</code> page: sticky project header with Live/Idle pill, cards, and a bottom bar with Studio, Faces, Controls, Takes and Queue. Backends and Settings live under Controls. The web page is dark-only, so the light theme here is made up. Numbers are examples. Your device's light/dark setting picks the theme.</p>
+<div class="grid">
+
+<!-- 1. Backends -->
+<figure><figcaption>1. Backends (Controls &rarr; Backend)</figcaption>
+<div class="phone">
+  <div class="sb"><span>9:41</span><span>5G 87%</span></div>
+  <div class="hdr"><div class="proj"><b>Backend</b><span>Tap a row to connect</span></div><span class="pill live"><span class="dot"></span>Kaggle</span></div>
+  <div class="body">
+    <div class="card"><h3>Saved backends</h3>
+      <div class="be"><span class="dot ok"></span><div style="flex:1"><div class="row"><b>Kaggle (swap)</b><span class="small acc">Active</span></div><code>https://swap.basic.int.eu.org</code><span class="small ok">Online · 2× T4 · concurrency 4 · 142 ms</span></div></div>
+      <div class="be"><span class="dot err"></span><div style="flex:1"><b>Colab (clswap)</b><code>https://clswap.basic.int.eu.org</code><span class="small err">Kernel stopped · Cloudflare 1033 (tunnel not connected)</span></div></div>
+      <div class="be"><span class="dot ok"></span><div style="flex:1"><b>Mac local (LAN)</b><code>http://studio-mac.local:8000</code><span class="small ok">Online · CoreML · 18 ms</span></div></div>
+      <div class="be"><span class="dot wrn"></span><div style="flex:1"><b>Windows PC (LAN)</b><code>http://192.168.1.109:8000</code><span class="small wrn">Reachable · wrong access key (401)</span></div></div>
+    </div>
+    <div class="card"><h3>Add custom backend</h3>
+      <div class="input">Name</div>
+      <div class="input" style="margin-top:6px">https://my-tunnel.example.com</div>
+      <div class="btns" style="margin-top:8px"><span class="btn">Test</span><span class="btn pri">Add</span></div>
+      <p class="note" style="margin-top:6px">Kaggle/Colab kernels stop after ~90 min. A restarted kernel starts with no projects.</p>
+    </div>
+  </div>
+  <div class="tabs"><span>Studio</span><span>Faces</span><span class="on">Controls</span><span>Takes</span><span>Queue</span></div>
+</div></figure>
+
+<!-- 2. New project -->
+<figure><figcaption>2. New project (Studio, empty project)</figcaption>
+<div class="phone">
+  <div class="sb"><span>9:41</span><span>5G 87%</span></div>
+  <div class="hdr"><div class="proj"><b>New project</b><span>Tap to switch project (6)</span></div><span class="pill"><span class="dot"></span>Idle</span></div>
+  <div class="body">
+    <div class="card"><h3>Target Video Source</h3>
+      <div class="row"><div><b style="font-size:13px">IMG_4821.MOV</b><div class="small">2:30 · 3840×2160 HEVC · 412 MB</div></div><span class="btn" style="padding:6px 10px;font-size:11px">Change</span></div>
+      <h3 style="margin-top:10px">Upload quality</h3>
+      <div class="opt off"><span>Original · 412 MB</span><span class="small">LAN only (over 100 MB tunnel cap)</span></div>
+      <div class="opt on"><span><b>720p</b> · ≈ 77 MB</span><span class="acc">✓ fits tunnel</span></div>
+      <div class="opt"><span>480p · ≈ 36 MB</span><span class="small">faster upload</span></div>
+      <p class="note" style="margin-top:6px">Or paste remote video URL. Sizes are estimates.</p>
+    </div>
+    <div class="card"><h3>Active Source Face</h3>
+      <div class="faces"><span class="face on"></span><span class="face"></span><span class="face"></span><span class="face add">+</span></div>
+      <p class="small" style="margin-top:6px">New faces: pick a photo, then crop to the face. The video's main face is picked for you.</p>
+    </div>
+    <div class="card"><h3>Run Mode</h3>
+      <div class="seg"><span class="on">Stream-Live</span><span>Interval</span><span>Export</span></div>
+      <p class="small" style="margin-top:6px">Live preview: generates rolling buffer ahead of playhead while video plays.</p>
+    </div>
+    <span class="btn pri">Upload &amp; Start</span>
+  </div>
+  <div class="tabs"><span class="on">Studio</span><span>Faces</span><span>Controls</span><span>Takes</span><span>Queue</span></div>
+</div></figure>
+
+<!-- 3. Generating -->
+<figure><figcaption>3. Generating / buffering (Queue)</figcaption>
+<div class="phone">
+  <div class="sb"><span>9:41</span><span>5G 87%</span></div>
+  <div class="hdr"><div class="proj"><b>IMG_4821</b><span>Tap to switch project (6)</span></div><span class="pill live"><span class="dot"></span>Live (312)</span></div>
+  <div class="body">
+    <div class="card"><h3>Upload</h3><div class="row"><span style="font-size:12px">720p · 77 MB</span><span class="small ok">Done · 0:48</span></div><div class="bar" style="margin-top:6px"><i style="width:100%;background:var(--good)"></i></div></div>
+    <div class="card"><h3>Generation Queue</h3>
+      <div class="stats">
+        <div class="stat"><span>Completed</span><b class="ok">312</b></div>
+        <div class="stat"><span>Pending</span><b>48</b></div>
+        <div class="stat"><span>Processing</span><b class="acc">4</b></div>
+        <div class="stat"><span>Failed</span><b class="err">1</b></div>
+      </div>
+      <div class="bar" style="margin-top:10px"><i style="width:85%;background:var(--good)"></i><i style="width:2%;background:var(--accent)"></i><i style="width:1%;background:var(--bad)"></i></div>
+    </div>
+    <div class="card"><h3>Performance Metrics</h3>
+      <div class="row" style="font-size:12px"><span>Swap Throughput:</span><b>6.8 fps</b></div>
+      <div class="row" style="font-size:12px;margin-top:4px"><span>Avg per frame:</span><b>0.59 s</b></div>
+      <div class="row" style="font-size:12px;margin-top:4px"><span>Overlay Coverage:</span><b>94%</b></div>
+      <div class="row" style="font-size:12px;margin-top:10px"><span>Buffer ahead</span><b class="wrn">8.2 s / 15 s</b></div>
+      <div class="bar" style="margin-top:6px"><i style="width:55%;background:var(--warn)"></i></div>
+      <p class="note" style="margin-top:4px">Frames are made ahead of the playhead. Pause to let the buffer fill.</p>
+    </div>
+    <div class="btns"><span class="btn bad">Stop</span><span class="btn">Force stop</span></div>
+    <span class="btn">Re-queue all failed frames</span>
+  </div>
+  <div class="tabs"><span>Studio</span><span>Faces</span><span>Controls</span><span>Takes</span><span class="on">Queue</span></div>
+</div></figure>
+
+<!-- 4. Player -->
+<figure><figcaption>4. Player (Studio)</figcaption>
+<div class="phone">
+  <div class="sb"><span>9:41</span><span>5G 87%</span></div>
+  <div class="hdr"><div class="proj"><b>IMG_4821</b><span>Tap to switch project (6)</span></div><span class="pill live"><span class="dot"></span>Live (318)</span></div>
+  <div class="body">
+    <div class="card" style="padding:8px">
+      <div class="video"><span class="orig"></span><span class="ov"></span><span class="tag">Swapped frame @ 0:42.40</span><span class="tag tag2">Overlay ON</span></div>
+      <div class="scrub"><span class="trk"></span><span class="gen" style="left:0;width:34%"></span><span class="play" style="left:0;width:28%"></span><span class="ahead" style="left:34%"></span><span class="head" style="left:28%"></span></div>
+      <div class="row small"><span>0:42</span><span class="wrn">▏buffer +8.2 s</span><span>2:30</span></div>
+      <div class="ctrl" style="margin-top:8px"><span>−5s</span><span>◂ frame</span><span class="pp">❚❚</span><span>frame ▸</span><span>+5s</span></div>
+      <div class="row" style="margin-top:10px"><span class="small">Muted · Native controls off</span><span class="small acc">Theater</span></div>
+    </div>
+    <div class="card"><h3>Run Mode</h3><div class="seg"><span class="on">Stream-Live</span><span>Interval</span><span>Export</span></div>
+      <div class="btns" style="margin-top:8px"><span class="btn">Set start</span><span class="btn">Set end</span></div></div>
+    <div class="card"><div class="row"><span style="font-size:12px">Active Source Face</span><span class="face on" style="width:32px;height:32px;border-radius:8px"></span></div></div>
+  </div>
+  <div class="tabs"><span class="on">Studio</span><span>Faces</span><span>Controls</span><span>Takes</span><span>Queue</span></div>
+</div></figure>
+
+<!-- 5. Result -->
+<figure><figcaption>5. Result / export (Takes)</figcaption>
+<div class="phone">
+  <div class="sb"><span>9:41</span><span>5G 87%</span></div>
+  <div class="hdr"><div class="proj"><b>IMG_4821</b><span>Tap to switch project (6)</span></div><span class="pill"><span class="dot"></span>Idle</span></div>
+  <div class="body">
+    <div class="card"><h3>Active Recording</h3>
+      <div class="row" style="font-size:12px"><span>Recorded Size:</span><b>74.8 MB</b></div>
+      <div class="row" style="font-size:12px;margin-top:4px"><span>Status:</span><b class="ok">Complete</b></div>
+      <div class="video" style="margin-top:8px"><span class="orig" style="background:#32bbd0;opacity:.6"></span><span class="tag">Local preview</span></div>
+      <div class="bar" style="margin-top:8px"><i style="width:100%;background:var(--accent)"></i></div><p class="small" style="margin-top:4px">Downloaded to phone · 74.8 MB</p>
+      <div class="btns" style="margin-top:8px"><span class="btn pri">Save to Photos</span><span class="btn">Share</span></div>
+    </div>
+    <div class="card"><h3>Takes</h3>
+      <div class="take"><span>IMG_4821 · Face 1.mp4</span><span class="small">74.8 MB</span></div>
+      <div class="take"><span>beach_clip · Face 2.partial.mp4<span class="badge">PARTIAL</span></span><span class="small">21.3 MB</span></div>
+      <div class="take"><span>interview · Face 1.mp4</span><span class="small">132 MB</span></div>
+      <p class="note">Takes are lost when the Kaggle/Colab kernel stops. Download them first.</p>
+    </div>
+  </div>
+  <div class="tabs"><span>Studio</span><span>Faces</span><span>Controls</span><span class="on">Takes</span><span>Queue</span></div>
+</div></figure>
+
+<!-- 6. Settings -->
+<figure><figcaption>6. Settings (Controls)</figcaption>
+<div class="phone">
+  <div class="sb"><span>9:41</span><span>5G 87%</span></div>
+  <div class="hdr"><div class="proj"><b>Controls</b><span>Backend · Quality · Playback</span></div><span class="pill"><span class="dot"></span>Idle</span></div>
+  <div class="body">
+    <div class="card"><h3>Backend: Kaggle (swap)</h3>
+      <div class="small">URL</div><div class="input">https://swap.basic.int.eu.org</div>
+      <div class="small" style="margin-top:8px">Access key (X-VisoSwap-Key)</div>
+      <div class="row"><div class="input" style="flex:1">••••••••••••••••</div><span class="btn" style="padding:8px 10px;font-size:11px">Show</span></div>
+      <p class="note" style="margin-top:4px">Saved in the Keychain for this backend only.</p>
+      <div class="btns" style="margin-top:8px"><span class="btn">Test connection</span><span class="btn bad">Remove</span></div>
+    </div>
+    <div class="card"><h3>Quality</h3>
+      <div class="small">Default upload quality (tunnel)</div>
+      <div class="seg"><span class="on">720p</span><span>480p</span><span>Original (LAN)</span></div>
+      <div class="small" style="margin-top:8px">Resolution: processing scale</div>
+      <div class="seg"><span>50% Speed</span><span>75%</span><span class="on">100% Full</span></div>
+    </div>
+    <div class="card"><h3>Playback</h3>
+      <div class="row" style="font-size:12px"><span>Start muted</span><span class="toggle"></span></div>
+      <div class="row" style="font-size:12px;margin-top:8px"><span>Keep screen awake in Studio</span><span class="toggle"></span></div>
+      <div class="row" style="font-size:12px;margin-top:8px"><span>Prefetch frames ahead</span><b>8</b></div>
+    </div>
+  </div>
+  <div class="tabs"><span>Studio</span><span>Faces</span><span class="on">Controls</span><span>Takes</span><span>Queue</span></div>
+</div></figure>
+
+</div>
+</body>
+</html>
