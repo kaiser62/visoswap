@@ -107,31 +107,31 @@ tools/launchers/colab-launch.sh --down --yes
 pkill -f visoswap/l4/keepalive.sh
 ```
 
-## 7. Work in progress and what is left (priority order)
+## 7. State and what is left (updated 2026-11-25)
 
-1. **Dashboard: built** by DeepSeek (record in `.dsh_scratch/`, read `specs/09-wrap-up.md` then `08`, plus
-   `HANDOFF-PROMPT.md`). Lives in `visoswap-master-fixes` (`tools/launchers/webui/`), 28 commits ahead of origin
-   master, 162 launcher tests pass, NOT pushed. Running on the home Docker host `kaiser` (ssh alias, key based,
-   192.168.1.140:8765, container `visoswap-launcher-ui`, Docker 29.9.3, Linux x86_64). Desktop `/` and phone `/mobile`
-   UIs. Open: the access-key gate (`VISOSWAP_API_KEY`, `--api-key-file`/`--no-api-key`, Kaggle injects the key as a
-   literal into the private notebook copy: review `d37b84a`) has never booted a real backend; validate on Colab first
-   (~2.3 units/hr). Both GPU backends are down.
-2. **iOS app**: Phase 0-1 on `feat/ios-app`/`mac-silicon`; Phase 2-3 built on branch `feat/ios-app-p2` (10 commits on
-   mac-silicon, local only). 41 hosted + 45 Core tests pass. Simulator-verified: backends, offline/wrong-key banners,
-   new project, face upload, video import, player with cookie, queue, takes. Not verified: overlay/prefetch with real
-   frames (the CUDA-only backend could not generate), finished recording, Save to Photos, anything needing a real phone
-   (LiveContainer import, Keychain, Vision, HDR, background transfers, 95 MB cap). IPA copy:
-   `~/Desktop/Dev/visoswap-artifacts/VisoSwap-p2.ipa` (rebuild with `ios/scripts/make-ipa.sh`). Known gaps: swiftui-pro
-   cleanups, placeholder icon, the access key may fall back to plaintext `state.json` if Keychain refuses, backend
-   shows 183 pending/0 failed while workers fail to bind (silent engine failure).
-3. **Merge/push decisions** (owner): push the local launcher merge and fixes to origin master; later merge
-   `mac-silicon` and master (expect duplicate-fix conflicts, `backend/config.py` needs a manual merge).
-4. **Verify playback smoothness in a visible browser pane** (earlier runs were throttled when the pane was hidden).
-5. **Hardening**: protect `/docs`; login rate limit; make the launcher refuse to start a public backend with no key
-   when the owner wants auth; document the Kaggle Secret setup step.
-6. **Performance to 24 fps on Kaggle**: investigate why ArcFace fails with non-DEFAULT cudnn algo search in-app;
-   detection cost (~18 ms, mostly Python overhead); consider the L4 (Colab) as the main backend.
-7. **Colab stability**: VM reclaim after idle; consider scheduled keepalive or auto-redeploy in the dashboard.
+Done and pushed to origin master (a11b1f1): launchers, dashboard (Docker on kaiser, desktop `/` and phone `/mobile`),
+access-key gate, `/docs` protection (`36fbba3`), login throttle (`37fdb66`), silent-engine-failure surfacing
+(`7b4dae4`), `VISOSWAP_REQUIRE_API_KEY` (`a11b1f1`). The gate was booted for real on Colab L4 and Kaggle and held
+(health open + `auth: required`, everything else 401 unkeyed / 200 keyed, login cookie, 429 limiter on Colab). Both
+backends are down. A leaked test key was scrubbed from history before the push. Details: `.dsh_scratch/specs/10-*.md`.
+
+1. **iOS app** (branch `feat/ios-app-p2` in `.claude/worktrees/agent-a9d85e86f70f45ae6`, HEAD `04e19dc`, local only, not
+   merged into `mac-silicon` yet): 5 tabs (Queue folded into Studio), Launcher tab talking to the dashboard
+   (`http://192.168.1.140:8765`, bearer token in Keychain), 63 hosted tests pass, `swift test` 70 (last run before the
+   final changes). Real dashboard read-only GETs decoded fine through `DashboardClient`; the app itself was only run
+   against the fake dashboard. Dark mode: all color sets have dark variants. IPA: `~/Desktop/Dev/visoswap-artifacts/VisoSwap-p2.ipa`.
+   Not verified: overlay/prefetch with real frames, finished recording, Save to Photos, Studio with queue cards,
+   VoiceOver announcement, anything needing a real phone (LiveContainer, Keychain, Vision, HDR, tunnel caps).
+   Gaps: Photos-denied path, "Save to Photos" label wrap at large text, swiftui-pro cleanups, placeholder icon.
+2. **Dashboard stale status**: after a backend was deleted externally the dashboard still showed Kaggle `running`
+   and Colab `error`. Investigate cache/probe (`Cache` in `tools/launchers/webui/dashboard.py`).
+3. **Live frame-generation run** on a real backend: confirms engine bind-failure message, keyed playback with cookie,
+   web UI key prompt in a visible browser pane, playback smoothness.
+4. **Merge** `mac-silicon` with master (expect `backend/config.py` conflicts) and merge `feat/ios-app-p2`. Never push `mac-silicon`.
+5. **Performance**: Kaggle 21 fps vs 24 target; ArcFace cuDNN root cause; consider Colab L4 as the main backend.
+6. **Colab stability**: VM reclaim after idle; keepalive or auto-redeploy in the dashboard.
+7. **Smaller**: show Kaggle `log_url` beside the empty log pane; Kaggle Secret instead of a notebook literal (no CLI);
+   optional access-key rotation.
 
 ## 8. Definition of done for any task
 
