@@ -167,7 +167,8 @@ final class LauncherModel {
         if let qq { quotas = qq }
         if let cc { checks = cc }
         // Quotas and logins are slow server-side: while any is still "pending", look again on the next pass.
-        let stillPending = qq == nil || cc == nil || qq?.pending == true
+        // A failed read (for example a slow checks call) waits the normal 30 s instead of being re-asked every pass.
+        let stillPending = qq?.pending == true
         lastSlowRefresh = stillPending ? nil : .now
     }
 

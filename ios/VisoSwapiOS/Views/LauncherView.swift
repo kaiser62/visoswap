@@ -196,7 +196,7 @@ private struct LauncherCard: View {
             Group {
                 if iconOnly { Label(title, systemImage: symbol).labelStyle(.iconOnly) } else { Label(title, systemImage: symbol) }
             }
-            .frame(minHeight: 28)
+            .frame(minHeight: 31)
         }
     }
 
