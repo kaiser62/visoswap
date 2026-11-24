@@ -24,6 +24,8 @@ enum FaceCropper {
         var faceFound: Bool
         /// Crop rectangle in upright image pixels, nil when the whole photo is used.
         var cropRect: CGRect?
+        /// Vision itself failed (e.g. no inference engine in the Simulator), so the whole photo is used.
+        var detectionUnavailable = false
     }
 
     /// Context kept around the detected face box, as a fraction of its size per side.
@@ -34,7 +36,15 @@ enum FaceCropper {
     /// (downscaled) with `faceFound == false`; otherwise it throws `NoFace`.
     static func crop(imageData: Data, wholePhotoIfNoFace: Bool) async throws -> Result {
         let upright = try uprightImage(from: imageData)
-        let rect = try await largestFaceRect(in: upright)
+        let rect: CGRect?
+        do {
+            rect = try await largestFaceRect(in: upright)
+        } catch {
+            // Vision can fail outright (it has no inference context in the Simulator): fall back to the whole photo.
+            guard wholePhotoIfNoFace else { throw error }
+            AppLog.shared.log("Face detection unavailable: \(error.localizedDescription)", level: .warning)
+            return Result(jpeg: try encode(upright), faceFound: false, cropRect: nil, detectionUnavailable: true)
+        }
         if let rect {
             let box = expand(rect, margin: margin, within: CGSize(width: upright.width, height: upright.height))
             guard let cropped = upright.cropping(to: box) else { throw Failure.unreadable }

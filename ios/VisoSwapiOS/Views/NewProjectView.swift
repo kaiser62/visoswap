@@ -9,7 +9,8 @@ struct NewProjectView: View {
     @State private var model: NewProjectModel?
 
     var body: some View {
-        Group {
+        // A stack, not a Group: `.task` does not run on a Group that is empty on the first pass.
+        VStack(spacing: 12) {
             if let model { NewProjectForm(model: model) }
         }
         .task { if model == nil { model = NewProjectModel(session: session, transfers: transfers) } }

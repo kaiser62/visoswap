@@ -28,7 +28,10 @@ struct FaceImportSheet: View {
                     ProgressView("Finding the face...")
                 }
                 if let result, !result.faceFound {
-                    Label("No face found. The whole photo will be used; a closer photo works better.", systemImage: "exclamationmark.triangle")
+                    Label(result.detectionUnavailable
+                          ? "Face detection is unavailable here. The whole photo will be used."
+                          : "No face found. The whole photo will be used; a closer photo works better.",
+                          systemImage: "exclamationmark.triangle")
                         .font(.footnote).foregroundStyle(.vsWarn)
                 }
                 if let errorText { Text(errorText).font(.footnote).foregroundStyle(.vsBad) }
