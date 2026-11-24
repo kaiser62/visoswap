@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Studio tab: the New Project form while a project has no video, otherwise the player with run controls.
+/// Studio tab: the New Project form while a project has no video, otherwise the player, run controls and the generation queue.
 struct StudioView: View {
     @Environment(SessionModel.self) private var session
     @Environment(AppRouter.self) private var router
@@ -17,6 +17,7 @@ struct StudioView: View {
                 PlayerCard(studio: studio)
                 RunModeCard(studio: studio)
                 ActiveFaceCard(studio: studio)
+                QueueCards(studio: studio)
             } else {
                 ProgressView("Opening project...").frame(maxWidth: .infinity).padding(.top, 40)
             }

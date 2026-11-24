@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Bottom bar of mockup A: Studio, Faces, Controls, Takes, Queue (the same tabs as the web /mobile page).
+/// Bottom bar of mockup A: Studio (with the queue), Faces, Controls, Takes, Launcher.
 struct RootTabView: View {
     @Environment(SessionModel.self) private var session
     @Environment(AppRouter.self) private var router
@@ -13,7 +13,6 @@ struct RootTabView: View {
             Tab("Faces", systemImage: "face.smiling", value: AppTab.faces) { FacesView() }
             Tab("Controls", systemImage: "slider.horizontal.3", value: AppTab.controls) { ControlsView() }
             Tab("Takes", systemImage: "film.stack", value: AppTab.takes) { TakesView() }
-            Tab("Queue", systemImage: "chart.bar.doc.horizontal", value: AppTab.queue) { QueueView() }
             Tab("Launcher", systemImage: "bolt.horizontal", value: AppTab.launcher) { LauncherView() }
         }
         .sheet(isPresented: $router.showProjects) { ProjectsSheet() }

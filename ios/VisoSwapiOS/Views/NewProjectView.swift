@@ -85,7 +85,7 @@ private struct NewProjectForm: View {
     private func start() async {
         if await model.start() != nil {
             router.creatingNew = false
-            router.tab = .queue
+            router.tab = .studio
             model.reset()
         }
     }

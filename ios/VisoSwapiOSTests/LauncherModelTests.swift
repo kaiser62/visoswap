@@ -7,6 +7,7 @@ private final class StubDashboard: DashboardAPI, @unchecked Sendable {
     private let lock = NSLock()
     var snapshotJSON = #"{"targets":{"kaggle":{"state":"healthy","healthy":true,"url":"https://swap.basic.int.eu.org"},"colab":{"state":"down","url":"https://colab.example.org"}}}"#
     var error: Error?
+    var quotasPending = false
     var jobPolls: [String] = []
     private(set) var calls: [String] = []
     private(set) var tokens: [String] = []
@@ -18,7 +19,7 @@ private final class StubDashboard: DashboardAPI, @unchecked Sendable {
         return try! d.decode(T.self, from: Data(json.utf8))
     }
     func dashboard(refresh: Bool) async throws -> DashboardSnapshot { record("dashboard"); if let error { throw error }; return decode(snapshotJSON) }
-    func quotas(refresh: Bool) async throws -> QuotaSnapshot { record("quotas"); return decode(#"{"kaggle":{"available":true,"gpu":{"remaining":18.9,"total":30}},"pending":false}"#) }
+    func quotas(refresh: Bool) async throws -> QuotaSnapshot { record("quotas"); return decode(quotasPending ? #"{"kaggle":{"available":true},"pending":true}"# : #"{"kaggle":{"available":true,"gpu":{"remaining":18.9,"total":30}},"pending":false}"#) }
     func checks(refresh: Bool) async throws -> ChecksSnapshot { record("checks"); return decode(#"{"targets":{"colab":{"checks":[{"id":"colab.login","service":"colab login","state":"invalid"}]}}}"#) }
     func logs(target: String, source: String, lines: Int) async throws -> DashboardLogTail { record("logs"); return decode(#"{"ok":true,"lines":["a"]}"#) }
     func job(_ id: String, since: Int) async throws -> DashboardJob {
@@ -101,6 +102,19 @@ struct LauncherModelTests {
         await m.pollOnce()
         await m.pollOnce()
         #expect(stub.calls.filter { $0 == "dashboard" }.count == 1)
+    }
+
+    @Test func pendingQuotasAreRetriedOnTheNextPassButSettledOnesWait() async {
+        let stub = StubDashboard()
+        stub.quotasPending = true
+        let (m, _, _) = makeModel(stub: stub)
+        await m.refresh()
+        await m.pollOnce()
+        #expect(stub.calls.filter { $0 == "quotas" }.count == 2, "pending quotas are asked again straight away")
+        stub.quotasPending = false
+        await m.pollOnce()
+        await m.pollOnce()
+        #expect(stub.calls.filter { $0 == "quotas" }.count == 3, "once settled, the 30 s slow refresh applies")
     }
 
     @Test func plainHTTPOffTheLANIsRefusedAndAddressPersists() {

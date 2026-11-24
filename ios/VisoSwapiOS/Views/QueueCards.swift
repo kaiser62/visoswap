@@ -1,22 +1,14 @@
 import SwiftUI
 
-/// Queue tab (screen 3, Generating): upload progress, frame counts, throughput, buffer, stop controls.
-struct QueueView: View {
-    @Environment(SessionModel.self) private var session
+/// Queue and metrics cards (mockup screen 3, Generating). They sit under the player in Studio.
+struct QueueCards: View {
     @Environment(TransferModel.self) private var transfers
+    let studio: StudioModel
 
     var body: some View {
-        ScreenScaffold {
-            if !transfers.items.isEmpty { transferCard }
-            if let studio = session.studio {
-                queueCard(studio)
-                metricsCard(studio)
-            } else {
-                Card("Generation Queue") {
-                    Text("Open a project in Studio to see its queue.").font(.footnote).foregroundStyle(.vsMuted)
-                }
-            }
-        }
+        if !transfers.items.isEmpty { transferCard }
+        queueCard(studio)
+        metricsCard(studio)
     }
 
     private var transferCard: some View {

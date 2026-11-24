@@ -84,7 +84,7 @@ struct LauncherView: View {
                 }
                 .font(.caption.weight(.semibold))
                 .buttonStyle(.bordered)
-                .controlSize(.small)
+                .controlSize(.large)
             }
             Spacer(minLength: 0)
         }
@@ -154,7 +154,7 @@ private struct LauncherCard: View {
                 }
                 .font(.caption.weight(.semibold))
                 .buttonStyle(.bordered)
-                .controlSize(.small)
+                .controlSize(.large)
             }
         }
     }
@@ -185,7 +185,7 @@ private struct LauncherCard: View {
             controlButtons(VStackLayout(alignment: .leading, spacing: 8))
         }
         .buttonStyle(.bordered)
-        .controlSize(.regular)
+        .controlSize(.large)
         .font(.footnote.weight(.semibold))
     }
 
@@ -260,9 +260,10 @@ private struct JobRows: View {
                     Button("Cancel") { Task { await model.cancel(target) } }.font(.caption.weight(.semibold)).buttonStyle(MinTargetButtonStyle())
                 }
             }
+            .onChange(of: title) { _, new in AccessibilityNotification.Announcement("\(LauncherView.name(target)): \(new)").post() }
             if job.prompt != nil {
                 Button("Enter sign-in code", systemImage: "key.horizontal") { loginTarget = target }
-                    .buttonStyle(.borderedProminent).controlSize(.small)
+                    .buttonStyle(.borderedProminent).controlSize(.large)
             }
             if let e = job.error, !e.isEmpty { Text(e).font(.caption).foregroundStyle(.vsBad) }
             if !job.lines.isEmpty {
@@ -312,7 +313,7 @@ private struct LoginsCard: View {
                             Spacer(minLength: 0)
                             if !check.isOK, Self.loginIDs.contains(check.id) {
                                 Button("Log in") { Task { await model.login(target); loginTarget = target } }
-                                    .buttonStyle(.bordered).controlSize(.small)
+                                    .buttonStyle(.bordered).controlSize(.large)
                             }
                         }
                         .accessibilityElement(children: .contain)
