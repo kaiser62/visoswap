@@ -14,6 +14,7 @@ struct RootTabView: View {
             Tab("Controls", systemImage: "slider.horizontal.3", value: AppTab.controls) { ControlsView() }
             Tab("Takes", systemImage: "film.stack", value: AppTab.takes) { TakesView() }
             Tab("Queue", systemImage: "chart.bar.doc.horizontal", value: AppTab.queue) { QueueView() }
+            Tab("Launcher", systemImage: "bolt.horizontal", value: AppTab.launcher) { LauncherView() }
         }
         .sheet(isPresented: $router.showProjects) { ProjectsSheet() }
         .task {

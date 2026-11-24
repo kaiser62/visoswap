@@ -11,6 +11,7 @@ struct VisoSwapApp: App {
                 .environment(env.session)
                 .environment(env.transfers)
                 .environment(env.router)
+                .environment(env.launcher)
         }
     }
 }

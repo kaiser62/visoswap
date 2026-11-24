@@ -7,6 +7,7 @@ final class AppEnvironment {
     let store: BackendStore
     let session: SessionModel
     let transfers: TransferModel
+    let launcher: LauncherModel
     let router = AppRouter()
 
     static var isTesting: Bool {
@@ -22,5 +23,7 @@ final class AppEnvironment {
             clientFactory: ClientFactories.live)
         session = SessionModel(store: store)
         transfers = TransferModel(grace: UIKitBackgroundGrace())
+        launcher = LauncherModel(keyStore: KeychainKeyStore(),
+                                 defaults: testing ? (UserDefaults(suiteName: "visoswap.tests") ?? .standard) : .standard)
     }
 }
