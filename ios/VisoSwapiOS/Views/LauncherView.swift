@@ -179,20 +179,27 @@ private struct LauncherCard: View {
     }
 
     private var controls: some View {
-        HStack(spacing: 8) {
+        // Labels no longer fit one row at accessibility text sizes: stack them instead.
+        ViewThatFits(in: .horizontal) {
+            controlButtons(HStackLayout(spacing: 8))
+            controlButtons(VStackLayout(alignment: .leading, spacing: 8))
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.regular)
+        .font(.footnote.weight(.semibold))
+    }
+
+    private func controlButtons<L: Layout>(_ layout: L) -> some View {
+        layout {
             Button("Start", systemImage: "play.fill") { options = .init(target: target, restart: false) }
                 .disabled(info == nil || working || info?.state == "healthy" || info?.state == "running")
             Button("Restart", systemImage: "arrow.clockwise") { options = .init(target: target, restart: true) }
                 .disabled(working || info == nil)
             Button("Stop", systemImage: "stop.fill", role: .destructive) { confirmStop = target }
                 .disabled(info == nil || working || info?.state == "down")
-            Spacer(minLength: 0)
             Button("Logs", systemImage: "text.alignleft") { logTarget = target }
                 .labelStyle(.iconOnly)
         }
-        .buttonStyle(.bordered)
-        .controlSize(.regular)
-        .font(.footnote.weight(.semibold))
     }
 
     static func duration(_ seconds: Int) -> String {
@@ -298,14 +305,15 @@ private struct LoginsCard: View {
                                 Text(check.service.capitalized).font(.footnote)
                                 Text(check.detail).font(.caption).foregroundStyle(.vsMuted)
                             }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityValue(check.isOK ? "OK" : "Needs attention")
                             Spacer(minLength: 0)
                             if !check.isOK, Self.loginIDs.contains(check.id) {
                                 Button("Log in") { Task { await model.login(target); loginTarget = target } }
                                     .buttonStyle(.bordered).controlSize(.small)
                             }
                         }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityValue(check.isOK ? "OK" : "Needs attention")
+                        .accessibilityElement(children: .contain)
                     }
                 }
             } else {
