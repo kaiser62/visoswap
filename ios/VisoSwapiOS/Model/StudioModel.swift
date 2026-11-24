@@ -25,6 +25,7 @@ final class StudioModel {
     private(set) var projectGone = false
 
     var mode: RunMode = .live
+    @ObservationIgnored private var stopWhenDrained = false
     var rangeStart: Double?
     var rangeEnd: Double?
     /// Latest playhead, kept current by the player; seeds the scheduler window on Start.
@@ -222,7 +223,7 @@ final class StudioModel {
         guard !isClosed else { return }
         switch ev {
         case .hello(let r, let c): running = r; counts = c
-        case .queueUpdated(let c): counts = c
+        case .queueUpdated(let c): counts = c; Task { await stopIfDrained() }
         case .schedulerStarted: running = true; Task { await refreshStatus() }
         case .schedulerStopped: running = false; Task { await refreshStatus(); await reloadIndex() }
         case .generationCompleted(let t, let path, _):
@@ -287,6 +288,20 @@ final class StudioModel {
         }
     }
 
+    /// Playback reached the end of the video. A live run has nothing left to feed, so it stops as soon as
+    /// the queue is empty (now, or when the last in-flight frame finishes) instead of showing Live until tapped.
+    func playbackEnded() async {
+        guard running, mode == .live else { return }
+        stopWhenDrained = true
+        await stopIfDrained()
+    }
+
+    private func stopIfDrained() async {
+        guard stopWhenDrained, running, counts.pending == 0, counts.processing == 0 else { return }
+        stopWhenDrained = false
+        await stopRun()
+    }
+
     func stopRun(force: Bool = false) async {
         do {
             let s = try await api.stopScheduler(projectID, force: force)
@@ -315,6 +330,7 @@ final class StudioModel {
     /// Tell the backend where the playhead is, at most every 500 ms unless `seeked`.
     func reportPlayhead(_ t: Double, seeked: Bool) {
         playhead = t
+        stopWhenDrained = false
         let at = now()
         if !seeked && at.timeIntervalSince(lastPlaybackReport) < Self.playbackThrottle { return }
         lastPlaybackReport = at

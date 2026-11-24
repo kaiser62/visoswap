@@ -79,6 +79,7 @@ final class PlayerController {
                 // Only our own item: a Takes preview ending must not flip this player's state.
                 guard let self, (note.object as AnyObject?) === self.player.currentItem else { continue }
                 self.isPlaying = false
+                await self.studio?.playbackEnded()
             }
         }
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 30), queue: .main) { [weak self] t in

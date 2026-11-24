@@ -35,6 +35,39 @@ struct StudioModelTests {
         studio.close()
     }
 
+    @Test func liveRunStopsWhenPlaybackEndsAndQueueIsEmpty() async {
+        var api = StubAPI()
+        api.statusResult = .success(StubAPI.status(running: false, counts: GenerationCounts(pending: 0, processing: 0, completed: 9, failed: 0, cancelled: 0)))
+        let studio = make(api)
+        studio.handle(.hello(running: true, counts: GenerationCounts(pending: 0, processing: 0, completed: 9, failed: 0, cancelled: 0)))
+        #expect(studio.running)
+        await studio.playbackEnded()
+        #expect(!studio.running)
+        studio.close()
+    }
+
+    @Test func liveRunWaitsForInFlightFramesAfterPlaybackEnds() async {
+        var api = StubAPI()
+        api.statusResult = .success(StubAPI.status(running: false, counts: GenerationCounts(pending: 0, processing: 0, completed: 10, failed: 0, cancelled: 0)))
+        let studio = make(api)
+        studio.handle(.hello(running: true, counts: GenerationCounts(pending: 0, processing: 2, completed: 8, failed: 0, cancelled: 0)))
+        await studio.playbackEnded()
+        #expect(studio.running, "frames still processing")
+        studio.handle(.queueUpdated(GenerationCounts(pending: 0, processing: 0, completed: 10, failed: 0, cancelled: 0)))
+        try? await Task.sleep(for: .milliseconds(200))
+        #expect(!studio.running)
+        studio.close()
+    }
+
+    @Test func exportRunIsNotStoppedByPlaybackEnd() async {
+        let studio = make(StubAPI())
+        studio.mode = .export
+        studio.handle(.hello(running: true, counts: GenerationCounts(pending: 0, processing: 0, completed: 1, failed: 0, cancelled: 0)))
+        await studio.playbackEnded()
+        #expect(studio.running)
+        studio.close()
+    }
+
     @Test func completedEventUpdatesIndexAndRanges() {
         let studio = make(StubAPI())
         studio.handle(.generationCompleted(timestamp: 1.0, path: "/f1", duration: 0.1))
