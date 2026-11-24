@@ -12,6 +12,7 @@ final class TransferModel {
     @ObservationIgnored private let grace: any BackgroundGrace
     @ObservationIgnored private let downloader = Downloader()
     @ObservationIgnored private var graceToken: Int?
+    @ObservationIgnored private var playerAwake = false
     @ObservationIgnored private var resumeData: [String: Data] = [:]
 
     init(grace: any BackgroundGrace) { self.grace = grace }
@@ -106,6 +107,12 @@ final class TransferModel {
         if state == .done { items[i].fraction = 1 }
     }
 
+    /// The player keeps the screen on while video plays (Controls > Keep screen awake).
+    func setPlayerAwake(_ awake: Bool) {
+        playerAwake = awake
+        grace.setScreenAwake(awake || isTransferring)
+    }
+
     private func beginGraceIfNeeded() {
         grace.setScreenAwake(true)
         guard graceToken == nil else { return }
@@ -119,7 +126,7 @@ final class TransferModel {
 
     private func endGraceIfIdle() {
         guard !isTransferring else { return }
-        grace.setScreenAwake(false)
+        grace.setScreenAwake(playerAwake)
         if let token = graceToken { grace.end(token); graceToken = nil }
     }
 }
