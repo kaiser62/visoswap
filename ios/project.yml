@@ -1,0 +1,72 @@
+name: VisoSwapiOS
+options:
+  bundleIdPrefix: com.visoswap
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+packages:
+  VisoSwap:
+    path: ../swift
+targets:
+  VisoSwapiOS:
+    type: application
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: VisoSwapiOS
+        excludes:
+          - Info.plist
+    dependencies:
+      - package: VisoSwap
+        product: VisoSwapCore
+    info:
+      path: VisoSwapiOS/Info.plist
+      properties:
+        CFBundleDisplayName: VisoSwap
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: Connects to a VisoSwap backend on your Wi-Fi.
+        NSPhotoLibraryAddUsageDescription: Save finished videos to your library.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.visoswap.ios
+        PRODUCT_NAME: VisoSwapiOS
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        GENERATE_INFOPLIST_FILE: NO
+        INFOPLIST_FILE: VisoSwapiOS/Info.plist
+  VisoSwapiOSTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: VisoSwapiOSTests
+    dependencies:
+      - target: VisoSwapiOS
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.visoswap.ios.tests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  VisoSwapiOS:
+    build:
+      targets:
+        VisoSwapiOS: all
+        VisoSwapiOSTests: [test]
+    test:
+      targets:
+        - VisoSwapiOSTests

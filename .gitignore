@@ -28,3 +28,6 @@ tools/.vmbench/
 model_assets_mac/
 swift/.build/
 swift/.swiftpm/
+
+ios/*.xcodeproj
+ios/build/
