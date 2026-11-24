@@ -1,16 +1,17 @@
 import SwiftUI
 
-/// Header plus scrolling card column shared by the placeholder screens.
+/// Header, banner and scrolling card column shared by the tab screens.
 struct ScreenScaffold<Content: View>: View {
-    let title: LocalizedStringKey
-    let subtitle: LocalizedStringKey
-    var status: LocalizedStringKey = "Idle"
-    var isLive = false
+    var title: String?
+    var subtitle: String?
+    var showsHeader = true
     @ViewBuilder var content: Content
 
     var body: some View {
         VStack(spacing: 0) {
-            HeaderBar(title: title, subtitle: subtitle, status: status, isLive: isLive)
+            if showsHeader { SessionHeader(title: title, subtitle: subtitle) }
+            BannerView()
+            TransferStrip()
             ScrollView {
                 VStack(spacing: 12) { content }
                     .padding(12)
