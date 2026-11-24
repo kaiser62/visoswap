@@ -109,16 +109,21 @@ pkill -f visoswap/l4/keepalive.sh
 
 ## 7. Work in progress and what is left (priority order)
 
-1. **Dashboard** (in `visoswap-master-fixes`, `tools/launchers/webui/`): one Docker/LAN web page for both backends:
-   state, start/stop/restart, live logs, quotas (Kaggle GPU hours, Colab units), login panel with backup login
-   methods. Spec: `docs/launchers.md` dashboard section (being written). Open design point: how the container reaches
-   the host's Colab login (macOS Keychain): host bridge vs native mode.
-2. **iOS app** (`ios/`, plan `docs/ios-app-plan.md` rev 3, UI = mockup A `docs/mockups/ios-A-mobile-style.html`):
-   Phase 0-1 done (shell, Core networking, tests). Phase 2 (backends/Keychain, projects, faces, video import with
-   720p/480p, transfers, New Project) and Phase 3 (studio, player with parallel prefetch, generating, results,
-   banners) being built; see the plan's section 7 for tasks and the test plan. Install path: unsigned IPA via
-   LiveContainer on iOS 27.0.1 (build with `ios/scripts/make-ipa.sh`). Phone-only spikes (LiveContainer import,
-   Keychain, background transfers, `.local` resolution) must be run by the owner.
+1. **Dashboard: built** by DeepSeek (record in `.dsh_scratch/`, read `specs/09-wrap-up.md` then `08`, plus
+   `HANDOFF-PROMPT.md`). Lives in `visoswap-master-fixes` (`tools/launchers/webui/`), 28 commits ahead of origin
+   master, 162 launcher tests pass, NOT pushed. Running on the home Docker host `kaiser` (ssh alias, key based,
+   192.168.1.140:8765, container `visoswap-launcher-ui`, Docker 29.9.3, Linux x86_64). Desktop `/` and phone `/mobile`
+   UIs. Open: the access-key gate (`VISOSWAP_API_KEY`, `--api-key-file`/`--no-api-key`, Kaggle injects the key as a
+   literal into the private notebook copy: review `d37b84a`) has never booted a real backend; validate on Colab first
+   (~2.3 units/hr). Both GPU backends are down.
+2. **iOS app**: Phase 0-1 on `feat/ios-app`/`mac-silicon`; Phase 2-3 built on branch `feat/ios-app-p2` (10 commits on
+   mac-silicon, local only). 41 hosted + 45 Core tests pass. Simulator-verified: backends, offline/wrong-key banners,
+   new project, face upload, video import, player with cookie, queue, takes. Not verified: overlay/prefetch with real
+   frames (the CUDA-only backend could not generate), finished recording, Save to Photos, anything needing a real phone
+   (LiveContainer import, Keychain, Vision, HDR, background transfers, 95 MB cap). IPA copy:
+   `~/Desktop/Dev/visoswap-artifacts/VisoSwap-p2.ipa` (rebuild with `ios/scripts/make-ipa.sh`). Known gaps: swiftui-pro
+   cleanups, placeholder icon, the access key may fall back to plaintext `state.json` if Keychain refuses, backend
+   shows 183 pending/0 failed while workers fail to bind (silent engine failure).
 3. **Merge/push decisions** (owner): push the local launcher merge and fixes to origin master; later merge
    `mac-silicon` and master (expect duplicate-fix conflicts, `backend/config.py` needs a manual merge).
 4. **Verify playback smoothness in a visible browser pane** (earlier runs were throttled when the pane was hidden).
