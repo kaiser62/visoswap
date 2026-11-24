@@ -1,0 +1,151 @@
+import Foundation
+import Testing
+@testable import VisoSwapCore
+@testable import VisoSwapiOS
+
+@MainActor
+private func makeStore(keyStore: any KeyStoring = MemoryKeyStore(), api: StubAPI = StubAPI()) -> BackendStore {
+    BackendStore(keyStore: keyStore, persistence: MemoryStatePersistence(), clientFactory: { url, key in
+        var a = api
+        a.baseURL = url
+        a.apiKey = key
+        return BackendClients(api: a, frames: a)
+    })
+}
+
+@MainActor
+struct BackendStoreTests {
+    @Test func presetsExistAndKeyRoundTrips() {
+        let store = makeStore()
+        #expect(store.profiles.count >= 4)
+        let id = store.profiles[0].id
+        #expect(store.setKey("  secret-1  ", for: id))
+        #expect(store.key(for: id) == "secret-1")
+        store.setKey("", for: id)
+        #expect(store.key(for: id) == nil)
+    }
+
+    @Test func refusedKeychainFallsBackToStateFileWithNote() {
+        let store = makeStore(keyStore: MemoryKeyStore(failing: true))
+        let id = store.profiles[0].id
+        #expect(store.setKey("secret-2", for: id) == false)
+        #expect(store.key(for: id) == "secret-2")
+        #expect(store.keyStorageNote != nil)
+        store.setKey("", for: id)
+        #expect(store.keyStorageNote == nil)
+    }
+
+    @Test func removingProfileDropsItsKey() {
+        let store = makeStore()
+        let id = store.profiles[0].id
+        store.setKey("k", for: id)
+        store.remove(id)
+        #expect(store.key(for: id) == nil)
+        #expect(store.profile(id) == nil)
+    }
+}
+
+@MainActor
+struct SessionModelTests {
+    @Test func connectLoadsProjectsAndSelectsFirst() async {
+        var api = StubAPI()
+        api.projects = .success([StubAPI.project("p1"), StubAPI.project("p2")])
+        let session = SessionModel(store: makeStore(api: api), socketFactory: { _, _ in FakeSocket() })
+        await session.connect()
+        #expect(session.projects.count == 2)
+        #expect(session.selectedProjectID == "p1")
+        session.studio?.close()
+    }
+
+    @Test func switchingBackendBumpsEpoch() async {
+        var api = StubAPI()
+        api.projects = .success([StubAPI.project("p1")])
+        let store = makeStore(api: api)
+        let session = SessionModel(store: store, socketFactory: { _, _ in FakeSocket() })
+        await session.connect(to: store.profiles[0])
+        let first = session.epoch
+        await session.connect(to: store.profiles[1])
+        #expect(session.epoch > first)
+        #expect(session.backend?.id == store.profiles[1].id)
+        session.studio?.close()
+    }
+
+    @Test func unauthorizedListShowsBanner() async {
+        var api = StubAPI()
+        api.projects = .failure(APIError(status: 401, message: "no", kind: .unauthorized))
+        let session = SessionModel(store: makeStore(api: api), socketFactory: { _, _ in FakeSocket() })
+        await session.connect()
+        #expect(session.banner != nil)
+        #expect(session.projects.isEmpty)
+    }
+}
+
+@MainActor
+struct NewProjectModelTests {
+    private func model(url: String = "https://swap.basic.int.eu.org") async -> NewProjectModel {
+        let store = makeStore()
+        let profile = BackendProfile(name: "T", urlString: url, kind: .custom)
+        store.add(profile)
+        store.selectedID = profile.id
+        let session = SessionModel(store: store, socketFactory: { _, _ in FakeSocket() })
+        await session.connect(to: profile)
+        return NewProjectModel(session: session, transfers: TransferModel(grace: NoBackgroundGrace()))
+    }
+
+    private func video(seconds: Double, bytes: Int64 = 50_000_000) -> VideoInfo {
+        VideoInfo(fileURL: URL(filePath: "/tmp/x.mov"), displayName: "x.mov", duration: seconds, width: 1920, height: 1080,
+                  bytes: bytes, codec: "H.264", frameRate: 30, isHDR: false, hasAudio: true)
+    }
+
+    @Test func blockerWalksThroughRequirements() async {
+        let m = await model()
+        #expect(m.blocker == "Pick a video or paste a URL.")
+        m.setVideo(video(seconds: 60))
+        #expect(m.blocker == "Pick a source face.")
+        #expect(!m.canStart)
+    }
+
+    @Test func longVideoNeedsTrimAndTrimToFitFixesIt() async {
+        let m = await model()
+        m.setVideo(video(seconds: 3600, bytes: 3_000_000_000))
+        #expect(m.needsTrim)
+        #expect(!m.fits(.p480))
+        m.trimToFit()
+        #expect(m.isTrimmed)
+        #expect(m.estimate(for: m.quality) <= UploadEstimate.tunnelCapBytes)
+    }
+
+    @Test func lanBackendHasNoCap() async {
+        let m = await model(url: "http://192.168.1.50:8000")
+        m.setVideo(video(seconds: 3600, bytes: 3_000_000_000))
+        #expect(m.cap == nil)
+        #expect(!m.needsTrim)
+        #expect(m.fits(.original))
+    }
+
+    @Test func shortClipKeepsBackendQuality() async {
+        let m = await model()
+        m.setVideo(video(seconds: 30))
+        #expect(m.quality == .p720)
+        #expect(m.fits(.p720))
+    }
+}
+
+@MainActor
+struct ResultsModelTests {
+    @Test func staleSignatureIsIgnored() {
+        let session = SessionModel(store: makeStore(), socketFactory: { _, _ in FakeSocket() })
+        let results = ResultsModel(session: session, transfers: TransferModel(grace: NoBackgroundGrace()))
+        #expect(results.local("recording:a", matching: "1-true") == nil)
+        let a = ResultsModel.signature(RecordingInfo(available: true, complete: true, bytes: 10))
+        let b = ResultsModel.signature(RecordingInfo(available: true, complete: false, bytes: 10))
+        #expect(a != b)
+    }
+}
+
+@MainActor
+struct AppEnvironmentTests {
+    @Test func hostedAppIsInertUnderTests() {
+        #expect(AppEnvironment.isTesting)
+    }
+}

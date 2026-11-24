@@ -12,7 +12,10 @@ struct ActiveRecordingCard: View {
 
     private var key: String { ResultsModel.recordingKey(studio.projectID) }
     private var recording: RecordingInfo? { studio.status?.recording }
-    private var local: URL? { results.localFiles[key] }
+    private var local: URL? {
+        guard let recording else { return nil }
+        return results.local(key, matching: ResultsModel.signature(recording))
+    }
     private var canDownload: Bool { (recording?.available ?? false) && !studio.running }
 
     var body: some View {
@@ -76,10 +79,10 @@ struct ActiveRecordingCard: View {
 
     @ViewBuilder
     private func preview(_ url: URL) -> some View {
-        VideoPlayer(player: previewPlayer ?? AVPlayer(url: url))
+        VideoPlayer(player: previewPlayer)
             .aspectRatio(16.0 / 9.0, contentMode: .fit)
             .clipShape(.rect(cornerRadius: 12))
-            .onAppear { if previewPlayer == nil { previewPlayer = AVPlayer(url: url) } }
+            .task(id: url) { previewPlayer = AVPlayer(url: url) }
             .onDisappear { previewPlayer?.pause() }
             .accessibilityLabel("Local preview of the result")
     }

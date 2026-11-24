@@ -14,14 +14,14 @@ final class FakeSocket: ProjectSocketing, @unchecked Sendable {
 
 @MainActor
 struct StudioModelTests {
-    private func make(_ api: StubAPI, banners: BannerBox = BannerBox()) -> StudioModel {
+    private func make(_ api: StubAPI, banners: BannerBox = BannerBox(), poll: Duration = .seconds(3600)) -> StudioModel {
         let factory: SocketFactory = { _, handlers in
             let s = FakeSocket()
             FakeSocket.last = (s, handlers)
             return s
         }
         return StudioModel(projectID: "a", project: nil, api: api, socketFactory: factory,
-                           pollInterval: .seconds(3600), report: { banners.items.append($0) })
+                           pollInterval: poll, report: { banners.items.append($0) })
     }
 
     @Test func activateLoadsStatusAndCounts() async {
@@ -78,6 +78,18 @@ struct StudioModelTests {
         studio.close()
     }
 
+    @Test func disconnectedSocketFallsBackToPolling() async {
+        var api = StubAPI()
+        api.statusResult = .success(StubAPI.status(running: true, counts: GenerationCounts(pending: 0, processing: 1, completed: 3, failed: 0, cancelled: 0)))
+        let studio = make(api, poll: .milliseconds(30))
+        #expect(!studio.running)
+        studio.socketStateChanged(.disconnected)
+        try? await Task.sleep(for: .milliseconds(400))
+        #expect(studio.running)
+        #expect(studio.counts.completed == 3)
+        studio.close()
+    }
+
     @Test func exportNeedsBothMarks() {
         let studio = make(StubAPI())
         studio.mode = .export
@@ -101,3 +113,10 @@ struct StudioModelTests {
 
 @MainActor
 final class BannerBox { var items: [AppBanner] = [] }
+
+@MainActor
+final class NoBackgroundGrace: BackgroundGrace {
+    func begin(name: String, onExpire: @escaping @MainActor () -> Void) -> Int { 1 }
+    func end(_ token: Int) {}
+    func setScreenAwake(_ awake: Bool) {}
+}

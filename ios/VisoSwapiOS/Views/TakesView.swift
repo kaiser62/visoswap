@@ -47,7 +47,7 @@ struct TakesView: View {
                     Spacer()
                     if results.downloading.contains(ResultsModel.takeKey(take.name)) {
                         ProgressView()
-                    } else if let file = results.localFiles[ResultsModel.takeKey(take.name)] {
+                    } else if let file = results.local(ResultsModel.takeKey(take.name), matching: "\(take.bytes)") {
                         ShareLink(item: file)
                     } else {
                         Button("Download", systemImage: "arrow.down.circle") { Task { await results.downloadTake(take) } }

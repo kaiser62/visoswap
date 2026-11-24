@@ -8,6 +8,8 @@ import VisoSwapCore
 @MainActor @Observable
 final class ResultsModel {
     private(set) var localFiles: [String: URL] = [:]
+    /// What each local file was downloaded from (size and completeness), so a newer recording is not mistaken for it.
+    private var signatures: [String: String] = [:]
     private(set) var savedToPhotos: Set<String> = []
     private(set) var downloading: Set<String> = []
     var message: String?
@@ -32,23 +34,29 @@ final class ResultsModel {
         return stem + (partial ? ".partial.mp4" : ".mp4")
     }
 
-    func isLocal(_ key: String) -> Bool { localFiles[key] != nil }
+    nonisolated static func signature(_ recording: RecordingInfo) -> String { "\(recording.bytes)-\(recording.complete)" }
+
+    /// The downloaded file for `key`, only if it still matches `signature`. A stale file is ignored (and overwritten by the next download).
+    func local(_ key: String, matching signature: String) -> URL? {
+        guard let url = localFiles[key] else { return nil }
+        return signatures[key] == signature ? url : nil
+    }
 
     /// Download the active recording of `project` (only meaningful when `recording.available` and not running).
     func downloadRecording(project: Project, status: GenerationStatus) async {
         guard let api = session.api, let backend = session.backend, let base = backend.url else { return }
         let name = Self.fileName(base: "\(project.name)", partial: !status.recording.complete)
         await download(key: Self.recordingKey(project.id), source: api.outputURL(projectId: project.id),
-                       name: name, expected: Int64(status.recording.bytes), api: api, origin: base)
+                       name: name, expected: Int64(status.recording.bytes), signature: Self.signature(status.recording), api: api, origin: base)
     }
 
     func downloadTake(_ take: Take) async {
         guard let api = session.api, let base = session.backend?.url else { return }
         await download(key: Self.takeKey(take.name), source: api.takeURL(take), name: take.name,
-                       expected: Int64(take.bytes), api: api, origin: base)
+                       expected: Int64(take.bytes), signature: "\(take.bytes)", api: api, origin: base)
     }
 
-    private func download(key: String, source: URL, name: String, expected: Int64,
+    private func download(key: String, source: URL, name: String, expected: Int64, signature: String,
                           api: any APIClientProtocol, origin: URL) async {
         guard !downloading.contains(key) else { return }
         downloading.insert(key)
@@ -59,6 +67,7 @@ final class ResultsModel {
             let file = try await transfers.download(source, apiKey: api.apiKey, backendOrigin: origin, to: dest,
                                                     title: name, expectedBytes: expected)
             localFiles[key] = file
+            signatures[key] = signature
             AppLog.shared.log("Downloaded \(name)")
         } catch is CancellationError {
             message = "Download cancelled."
@@ -90,5 +99,6 @@ final class ResultsModel {
     func removeLocal(_ key: String) {
         if let url = localFiles.removeValue(forKey: key) { try? FileManager.default.removeItem(at: url) }
         savedToPhotos.remove(key)
+        signatures[key] = nil
     }
 }
