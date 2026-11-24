@@ -7,6 +7,7 @@ struct SettingsView: View {
         Form {
             Section("Backend") {
                 TextField("Server URL", text: $model.serverURLString).textFieldStyle(.roundedBorder)
+                SecureField("Access key (optional)", text: $model.apiKey).textFieldStyle(.roundedBorder)
                 HStack {
                     Button("Connect") { Task { await model.applyServerURL() } }.buttonStyle(.borderedProminent)
                     Text(model.connected == true ? "Connected" : model.connected == false ? "Not reachable" : "").foregroundStyle(.secondary)

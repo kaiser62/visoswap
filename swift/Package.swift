@@ -15,5 +15,6 @@ let package = Package(
         .target(name: "VisoSwapCore"),
         .executableTarget(name: "VisoSwapMac", dependencies: ["VisoSwapCore"]),
         .executableTarget(name: "visoswap-smoke", dependencies: ["VisoSwapCore"]),
+        .testTarget(name: "VisoSwapCoreTests", dependencies: ["VisoSwapCore"]),
     ]
 )

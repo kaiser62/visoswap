@@ -7,7 +7,8 @@ import VisoSwapCore
 let selftest = CommandLine.arguments.contains("--selftest")
 let args = CommandLine.arguments.dropFirst().filter { !$0.hasPrefix("--") }
 let base = URL(string: args.first ?? "http://127.0.0.1:8765")!
-let client = APIClient(baseURL: base)
+let key = ProcessInfo.processInfo.environment["VISOSWAP_KEY"]
+let client = APIClient(baseURL: base, apiKey: key)
 final class Flag: @unchecked Sendable {
     private let l = NSLock(); private var v = false
     func set() { l.lock(); v = true; l.unlock() }
@@ -77,9 +78,9 @@ do {
         }
         // Live socket: expect a hello event.
         let got = Flag()
-        let sock = ProjectSocket(url: client.webSocketURL(projectId: pid), onOpen: {}) { ev in
+        let sock = ProjectSocket(request: client.webSocketRequest(projectId: pid), onOpen: {}, onEvent: { ev in
             if case .hello = ev { got.set() }
-        }
+        })
         sock.start()
         var waited = 0
         while !got.value && waited < 50 { try await Task.sleep(nanoseconds: 100_000_000); waited += 1 }

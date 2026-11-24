@@ -36,7 +36,10 @@ final class PlayerController: ObservableObject {
         loadedURL = url
         overlay = nil; currentTime = 0; duration = 0; isPlaying = false
         guard let url else { player.replaceCurrentItem(with: nil); return }
-        let item = AVPlayerItem(url: url)
+        // AVPlayer cannot send custom headers; the backend also accepts the key as a cookie.
+        var options: [String: Any] = [:]
+        if let cookie = model?.client.authCookie() { options[AVURLAssetHTTPCookiesKey] = [cookie] }
+        let item = AVPlayerItem(asset: AVURLAsset(url: url, options: options))
         player.replaceCurrentItem(with: item)
         Task {
             if let d = try? await item.asset.load(.duration), d.seconds.isFinite { duration = d.seconds }

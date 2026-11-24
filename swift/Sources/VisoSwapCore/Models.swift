@@ -22,6 +22,13 @@ public struct Project: Codable, Identifiable, Hashable, Sendable {
     public var height: Int?
     public var updatedAt: Double?
     public var status: String?
+    /// Async failure detail (e.g. a URL bind that failed after the request returned). Set with status "error".
+    public var error: String?
+    /// Present on `GET /api/projects/{id}` only, not in the list.
+    public var counts: GenerationCounts?
+    public var lookahead: Double?
+    /// Seconds of generated frames stream mode keeps ahead of the playhead (backend default 15).
+    public var streamBuffer: Double?
 }
 
 public struct FrameEntry: Codable, Hashable, Sendable {
@@ -119,6 +126,9 @@ public struct ComposeJob: Codable, Identifiable, Hashable, Sendable {
 public struct PlaybackReportResponse: Codable, Sendable {
     public var running: Bool
     public var currentTime: Double
+    /// Generation window around the playhead; only present while a run is active.
+    public var windowStart: Double?
+    public var windowEnd: Double?
 }
 
 /// POST /api/projects/{id}/scheduler/start body. Nil fields are omitted.

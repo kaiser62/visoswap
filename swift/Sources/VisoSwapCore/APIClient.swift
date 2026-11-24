@@ -1,20 +1,23 @@
 import Foundation
 
-public struct APIError: Error, LocalizedError, Sendable {
-    public var status: Int
-    public var message: String
-    public var errorDescription: String? { "HTTP \(status): \(message)" }
-}
-
 /// Typed client for the VisoSwap FastAPI backend (see frontend/src/lib/api.ts).
-public final class APIClient: @unchecked Sendable {
+///
+/// When `apiKey` is set it is sent as `X-VisoSwap-Key` on every request whose URL has the same
+/// origin (scheme, host, port) as `baseURL`, and never on absolute URLs pointing elsewhere.
+public final class APIClient: APIClientProtocol, @unchecked Sendable {
+    public static let keyHeader = "X-VisoSwap-Key"
+    public static let keyCookie = "visoswap_key"
+
     public let baseURL: URL
+    public let apiKey: String?
     private let session: URLSession
     private let decoder: JSONDecoder
     private let encoder: JSONEncoder
 
-    public init(baseURL: URL, session: URLSession = .shared) {
+    public init(baseURL: URL, apiKey: String? = nil, session: URLSession = .shared) {
         self.baseURL = baseURL
+        let trimmed = apiKey?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.apiKey = (trimmed?.isEmpty ?? true) ? nil : trimmed
         self.session = session
         decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
@@ -35,86 +38,134 @@ public final class APIClient: @unchecked Sendable {
         return c.url!
     }
 
+    // MARK: access key
+
+    /// True when `url` points at the same scheme, host and port as the backend. A `ws`/`wss` URL
+    /// counts as the matching `http`/`https` origin.
+    public func isSameOrigin(_ url: URL) -> Bool {
+        func origin(_ u: URL) -> (String, String, Int)? {
+            guard var scheme = u.scheme?.lowercased(), let host = u.host?.lowercased() else { return nil }
+            if scheme == "ws" { scheme = "http" } else if scheme == "wss" { scheme = "https" }
+            let port = u.port ?? (scheme == "https" ? 443 : 80)
+            return (scheme, host, port)
+        }
+        guard let a = origin(url), let b = origin(baseURL) else { return false }
+        return a == b
+    }
+
+    /// Build a request for `url`, attaching the access key only when it is the backend's origin.
+    public func makeRequest(_ url: URL, method: String = "GET", timeout: TimeInterval = 120) -> URLRequest {
+        var req = URLRequest(url: url, timeoutInterval: timeout)
+        req.httpMethod = method
+        if let apiKey, isSameOrigin(url) { req.setValue(apiKey, forHTTPHeaderField: Self.keyHeader) }
+        return req
+    }
+
+    /// Handshake request for the project WebSocket, carrying the access key header.
+    public func webSocketRequest(projectId: String) -> URLRequest {
+        makeRequest(webSocketURL(projectId: projectId), timeout: 30)
+    }
+
+    /// Cookie form of the key, for loaders that cannot send headers (AVPlayer via
+    /// `AVURLAssetHTTPCookiesKey`, `<img>`-style loaders). Nil when no key is set.
+    public func authCookie() -> HTTPCookie? {
+        guard let apiKey, let host = baseURL.host else { return nil }
+        var props: [HTTPCookiePropertyKey: Any] = [
+            .name: Self.keyCookie, .value: apiKey, .domain: host, .path: "/",
+        ]
+        if baseURL.scheme == "https" { props[.secure] = "TRUE" }
+        return HTTPCookie(properties: props)
+    }
+
     // MARK: transport
+
+    private func transport<T>(_ op: () async throws -> T) async throws -> T {
+        do { return try await op() }
+        catch let e as APIError { throw e }
+        catch let e as URLError where e.code != .cancelled { throw APIError.from(e) }
+    }
 
     private func send(_ method: String, _ path: String, body: Data? = nil,
                       contentType: String? = nil, timeout: TimeInterval = 120) async throws -> Data {
-        var req = URLRequest(url: absolute(path), timeoutInterval: timeout)
-        req.httpMethod = method
+        var req = makeRequest(absolute(path), method: method, timeout: timeout)
         if let body { req.httpBody = body }
         if let contentType { req.setValue(contentType, forHTTPHeaderField: "Content-Type") }
-        let (data, resp) = try await session.data(for: req)
-        try check(resp, data)
-        return data
+        return try await transport {
+            let (data, resp) = try await session.data(for: req)
+            try check(resp, data)
+            return data
+        }
     }
 
     private func check(_ resp: URLResponse, _ data: Data) throws {
         guard let http = resp as? HTTPURLResponse else { return }
-        guard (200..<300).contains(http.statusCode) else { throw APIError(status: http.statusCode, message: Self.detail(data, http)) }
-    }
-
-    static func detail(_ data: Data, _ http: HTTPURLResponse) -> String {
-        if let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
-            if let d = obj["detail"] as? String { return d }
-            if let d = obj["detail"] as? [String: Any], let m = d["message"] as? String { return m }
+        guard (200..<300).contains(http.statusCode) else {
+            throw APIError.from(status: http.statusCode, data: data, headers: http.allHeaderFields)
         }
-        return HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
     }
 
-    private func get<T: Decodable>(_ path: String, as: T.Type = T.self) async throws -> T {
-        try decoder.decode(T.self, from: try await send("GET", path))
+    private func decode<T: Decodable>(_ data: Data, as: T.Type = T.self) throws -> T {
+        do { return try decoder.decode(T.self, from: data) } catch { throw APIError.decoding(error) }
+    }
+
+    private func get<T: Decodable>(_ path: String, timeout: TimeInterval = 30, as: T.Type = T.self) async throws -> T {
+        try decode(try await send("GET", path, timeout: timeout))
     }
 
     private func post<T: Decodable>(_ path: String, json: (any Encodable)? = nil, timeout: TimeInterval = 120,
                                     as: T.Type = T.self) async throws -> T {
         let body = try json.map { try encoder.encode(AnyEncodable($0)) }
         let data = try await send("POST", path, body: body, contentType: body == nil ? nil : "application/json", timeout: timeout)
-        return try decoder.decode(T.self, from: data)
+        return try decode(data)
     }
 
-    private func postVoid(_ path: String) async throws { _ = try await send("POST", path) }
-
-    private func multipart(_ path: String, fileURL: URL, field: String = "file") async throws -> Data {
-        let boundary = "visoswap-\(UUID().uuidString)"
+    private func multipart(_ path: String, fileURL: URL, filename: String? = nil, mimeType: String = "application/octet-stream",
+                           progress: TransferProgress?) async throws -> Data {
+        let boundary = Multipart.newBoundary()
         // Stream through a temp file: source videos can be many GB.
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("upload-\(UUID().uuidString)")
-        FileManager.default.createFile(atPath: tmp.path, contents: nil)
         defer { try? FileManager.default.removeItem(at: tmp) }
-        let out = try FileHandle(forWritingTo: tmp)
-        let name = fileURL.lastPathComponent.replacingOccurrences(of: "\"", with: "")
-        out.write(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(field)\"; filename=\"\(name)\"\r\nContent-Type: application/octet-stream\r\n\r\n".utf8))
-        let input = try FileHandle(forReadingFrom: fileURL)
-        while let chunk = try input.read(upToCount: 4 << 20), !chunk.isEmpty { out.write(chunk) }
-        try input.close()
-        out.write(Data("\r\n--\(boundary)--\r\n".utf8))
-        try out.close()
-        var req = URLRequest(url: absolute(path), timeoutInterval: 3600)
-        req.httpMethod = "POST"
-        req.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-        let (data, resp) = try await session.upload(for: req, fromFile: tmp)
-        try check(resp, data)
-        return data
+        try Multipart.writeBody(to: tmp, boundary: boundary, fileURL: fileURL, filename: filename, mimeType: mimeType)
+        var req = makeRequest(absolute(path), method: "POST", timeout: 3600)
+        req.setValue(Multipart.contentType(boundary: boundary), forHTTPHeaderField: "Content-Type")
+        let delegate = progress.map { UploadProgressDelegate($0) }
+        return try await transport {
+            let (data, resp) = try await session.upload(for: req, fromFile: tmp, delegate: delegate)
+            try check(resp, data)
+            return data
+        }
+    }
+
+    // MARK: health
+
+    /// `GET /api/health`: liveness plus the backend's auth mode. Throws unless `status == "ok"`.
+    public func healthInfo() async throws -> Health {
+        let h: Health = try await get("/api/health", timeout: 10)
+        guard h.isOK else { throw APIError(status: 200, message: "backend reports status \"\(h.status)\"") }
+        return h
+    }
+
+    /// Kept for existing callers: true when the backend answers health, otherwise throws.
+    public func health() async throws -> Bool {
+        _ = try await healthInfo()
+        return true
     }
 
     // MARK: projects
 
-    public func health() async throws -> Bool {
-        _ = try await send("GET", "/api/backends", timeout: 5)
-        return true
-    }
     public func listProjects() async throws -> [Project] { try await get("/api/projects") }
     public func getProject(_ id: String) async throws -> Project { try await get("/api/projects/\(id)") }
-    public func createProject(name: String? = nil) async throws -> Project {
+    public func createProject(name: String?) async throws -> Project {
         struct Body: Encodable { var name: String }
         return try await post("/api/projects", json: Body(name: name ?? "Untitled project"))
     }
     public func deleteProject(_ id: String) async throws { _ = try await send("DELETE", "/api/projects/\(id)") }
     public func updateProject(_ id: String, _ patch: ProjectPatch) async throws -> Project {
         let data = try await send("PATCH", "/api/projects/\(id)", body: try encoder.encode(patch), contentType: "application/json")
-        return try decoder.decode(Project.self, from: data)
+        return try decode(data)
     }
-    public func uploadSource(_ id: String, fileURL: URL) async throws -> Project {
-        try decoder.decode(Project.self, from: try await multipart("/api/projects/\(id)/source", fileURL: fileURL))
+    public func uploadSource(_ id: String, fileURL: URL, progress: TransferProgress?) async throws -> Project {
+        try decode(try await multipart("/api/projects/\(id)/source", fileURL: fileURL, progress: progress))
     }
     public func setSourceURL(_ id: String, url: String) async throws -> Project {
         struct Body: Encodable { var url: String }
@@ -124,10 +175,10 @@ public final class APIClient: @unchecked Sendable {
     // MARK: faces
 
     public func listFaces() async throws -> [Face] { try await get("/api/faces") }
-    public func uploadFace(fileURL: URL) async throws -> Face {
-        try decoder.decode(Face.self, from: try await multipart("/api/faces", fileURL: fileURL))
+    public func uploadFace(fileURL: URL, progress: TransferProgress?) async throws -> Face {
+        try decode(try await multipart("/api/faces", fileURL: fileURL, progress: progress))
     }
-    public func deleteFace(_ id: String, force: Bool = false) async throws {
+    public func deleteFace(_ id: String, force: Bool) async throws {
         _ = try await send("DELETE", "/api/faces/\(id)" + (force ? "?force=true" : ""))
     }
     public func activateFace(project: String, faceId: String) async throws -> ActivateFaceResponse {
@@ -142,7 +193,7 @@ public final class APIClient: @unchecked Sendable {
     public func startScheduler(_ id: String, _ req: SchedulerStartRequest) async throws -> GenerationStatus {
         try await post("/api/projects/\(id)/scheduler/start", json: req, timeout: 300)
     }
-    public func stopScheduler(_ id: String, force: Bool = false) async throws -> GenerationStatus {
+    public func stopScheduler(_ id: String, force: Bool) async throws -> GenerationStatus {
         try await post("/api/projects/\(id)/scheduler/stop" + (force ? "?force=true" : ""))
     }
     public func retryFailed(_ id: String) async throws { _ = try await send("POST", "/api/projects/\(id)/generation/retry-failed") }
