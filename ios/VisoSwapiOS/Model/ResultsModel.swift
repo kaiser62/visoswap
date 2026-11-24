@@ -21,11 +21,11 @@ final class ResultsModel {
     }
 
     /// Key for the active recording of a project.
-    static func recordingKey(_ projectID: String) -> String { "recording:\(projectID)" }
-    static func takeKey(_ name: String) -> String { "take:\(name)" }
+    nonisolated static func recordingKey(_ projectID: String) -> String { "recording:\(projectID)" }
+    nonisolated static func takeKey(_ name: String) -> String { "take:\(name)" }
 
     /// File name for a downloaded result: sanitized, `.mp4`, and `.partial.mp4` when the run did not finish.
-    static func fileName(base: String, partial: Bool) -> String {
+    nonisolated static func fileName(base: String, partial: Bool) -> String {
         let clean = base.filter { $0.isLetter || $0.isNumber || " -_.".contains($0) }
             .trimmingCharacters(in: .whitespaces)
         let stem = clean.isEmpty ? "VisoSwap" : clean
