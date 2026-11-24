@@ -13,6 +13,15 @@ final class ResultsModel {
     private(set) var savedToPhotos: Set<String> = []
     private(set) var downloading: Set<String> = []
     var message: String?
+    /// Set when the last Save to Photos was refused; the card shows why and, when possible, a Settings link.
+    private(set) var photosProblem: PhotosAccess?
+
+    /// Asks the system for add-only Photos access. Replaced in tests.
+    @ObservationIgnored var requestPhotosAccess: @Sendable () async -> PhotosAccess = {
+        PhotosAccess(await PHPhotoLibrary.requestAuthorization(for: .addOnly))
+    }
+    /// Adds the video to Photos. Replaced in tests.
+    @ObservationIgnored var addVideoToPhotos: @Sendable (URL) async throws -> Void = { try await ResultsModel.addVideo($0) }
 
     private let session: SessionModel
     private let transfers: TransferModel
@@ -50,6 +59,11 @@ final class ResultsModel {
                        name: name, expected: Int64(status.recording.bytes), signature: Self.signature(status.recording), api: api, origin: base)
     }
 
+    func registerLocal(_ key: String, file: URL, signature: String) {
+        localFiles[key] = file
+        signatures[key] = signature
+    }
+
     func downloadTake(_ take: Take) async {
         guard let api = session.api, let base = session.backend?.url else { return }
         await download(key: Self.takeKey(take.name), source: api.takeURL(take), name: take.name,
@@ -66,8 +80,7 @@ final class ResultsModel {
         do {
             let file = try await transfers.download(source, apiKey: api.apiKey, backendOrigin: origin, to: dest,
                                                     title: name, expectedBytes: expected)
-            localFiles[key] = file
-            signatures[key] = signature
+            registerLocal(key, file: file, signature: signature)
             AppLog.shared.log("Downloaded \(name)")
         } catch is CancellationError {
             message = "Download cancelled."
@@ -80,15 +93,17 @@ final class ResultsModel {
 
     func saveToPhotos(_ key: String) async {
         guard let file = localFiles[key] else { return }
-        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
-        guard status == .authorized || status == .limited else {
-            message = "Photos access was not granted. Allow adding to Photos in Settings, or use Share."
+        let access = await requestPhotosAccess()
+        guard access.canSave else {
+            photosProblem = access
+            message = nil
             return
         }
+        photosProblem = nil
         do {
-            try await Self.addVideo(file)
+            try await addVideoToPhotos(file)
             savedToPhotos.insert(key)
-            message = "Saved to Photos."
+            message = access == .limited ? "Saved to Photos. Access is limited to selected photos, which does not affect saving." : "Saved to Photos."
         } catch {
             message = "Saving to Photos failed: \(error.localizedDescription)"
         }

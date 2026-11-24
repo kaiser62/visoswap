@@ -1,4 +1,5 @@
 import Foundation
+import Photos
 import Testing
 @testable import VisoSwapCore
 @testable import VisoSwapiOS
@@ -205,6 +206,46 @@ struct ResultsModelTests {
         let a = ResultsModel.signature(RecordingInfo(available: true, complete: true, bytes: 10))
         let b = ResultsModel.signature(RecordingInfo(available: true, complete: false, bytes: 10))
         #expect(a != b)
+    }
+}
+
+@MainActor
+struct SaveToPhotosTests {
+    private func make(_ access: PhotosAccess, saved: SavedBox = SavedBox()) -> (ResultsModel, SavedBox) {
+        let session = SessionModel(store: makeStore(), socketFactory: { _, _ in FakeSocket() })
+        let results = ResultsModel(session: session, transfers: TransferModel(grace: NoBackgroundGrace()))
+        results.registerLocal("recording:a", file: URL(filePath: "/tmp/a.mp4"), signature: "1-true")
+        results.requestPhotosAccess = { access }
+        results.addVideoToPhotos = { _ in saved.count += 1 }
+        return (results, saved)
+    }
+
+    final class SavedBox: @unchecked Sendable { var count = 0 }
+
+    @Test func deniedShowsBannerWithSettingsLinkAndDoesNotSave() async {
+        let (r, saved) = make(.denied)
+        await r.saveToPhotos("recording:a")
+        #expect(r.photosProblem == .denied && r.photosProblem?.canOpenSettings == true && r.photosProblem?.message != nil)
+        #expect(saved.count == 0 && !r.savedToPhotos.contains("recording:a"))
+    }
+
+    @Test func restrictedExplainsWithoutASettingsLink() async {
+        let (r, saved) = make(.restricted)
+        await r.saveToPhotos("recording:a")
+        #expect(r.photosProblem == .restricted && r.photosProblem?.canOpenSettings == false && saved.count == 0)
+    }
+
+    @Test func limitedStillSavesAndClearsEarlierProblem() async {
+        let (r, saved) = make(.denied)
+        await r.saveToPhotos("recording:a")
+        r.requestPhotosAccess = { .limited }
+        await r.saveToPhotos("recording:a")
+        #expect(r.photosProblem == nil && saved.count == 1 && r.savedToPhotos.contains("recording:a"))
+    }
+
+    @Test func systemStatusesMapToAccess() {
+        #expect(PhotosAccess(.authorized) == .granted && PhotosAccess(.limited) == .limited)
+        #expect(PhotosAccess(.denied) == .denied && PhotosAccess(.notDetermined) == .denied && PhotosAccess(.restricted) == .restricted)
     }
 }
 

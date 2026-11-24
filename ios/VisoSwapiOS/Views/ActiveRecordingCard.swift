@@ -54,6 +54,7 @@ struct ActiveRecordingCard: View {
                         .buttonStyle(.bordered)
                 }
                 .controlSize(.large)
+                if let problem = results.photosProblem { PhotosAccessNotice(access: problem) }
                 Text("Downloaded to phone · \((local.fileSize).formatted(.byteCount(style: .file)))")
                     .font(.caption).foregroundStyle(.vsMuted)
             } else if let project = studio.project, let status = studio.status {
