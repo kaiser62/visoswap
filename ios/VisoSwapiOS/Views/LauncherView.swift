@@ -111,7 +111,7 @@ private struct LauncherCard: View {
 
     private var info: DashboardTarget? { model.snapshot?.targets[target] }
     private var job: LauncherJob? { model.jobs[target] }
-    private var working: Bool { (info?.busy ?? false) || !(job?.isFinished ?? true) }
+    private var working: Bool { (info?.busy ?? false) || (info?.pending ?? false) || !(job?.isFinished ?? true) }
     private var name: String { LauncherView.name(target) }
 
     var body: some View {
@@ -181,11 +181,11 @@ private struct LauncherCard: View {
     private var controls: some View {
         HStack(spacing: 8) {
             Button("Start", systemImage: "play.fill") { options = .init(target: target, restart: false) }
-                .disabled(working || info?.state == "healthy" || info?.state == "running")
+                .disabled(info == nil || working || info?.state == "healthy" || info?.state == "running")
             Button("Restart", systemImage: "arrow.clockwise") { options = .init(target: target, restart: true) }
                 .disabled(working || info == nil)
             Button("Stop", systemImage: "stop.fill", role: .destructive) { confirmStop = target }
-                .disabled(working || info?.state == "down")
+                .disabled(info == nil || working || info?.state == "down")
             Spacer(minLength: 0)
             Button("Logs", systemImage: "text.alignleft") { logTarget = target }
                 .labelStyle(.iconOnly)
@@ -216,7 +216,7 @@ private struct QuotaRows: View {
                     LabeledContent("Compute units") { Text(bal.formatted(.number.precision(.fractionLength(0...2)))).foregroundStyle(.vsText) }
                     if let rate = q.rate { LabeledContent("Burn") { Text("\(rate.formatted(.number.precision(.fractionLength(0...2)))) per hour").foregroundStyle(.vsText) } }
                     if let h = q.hoursLeft { LabeledContent("Left at this rate") { Text("\(h.formatted(.number.precision(.fractionLength(0...1)))) h").foregroundStyle(.vsText) } }
-                } else if !q.summary.isEmpty {
+                } else if !q.summary.isEmpty && !q.pending {
                     Text(q.summary).font(.caption).foregroundStyle(.vsMuted)
                 }
                 if !q.warnText.isEmpty {

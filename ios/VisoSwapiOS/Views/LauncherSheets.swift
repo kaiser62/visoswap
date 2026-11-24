@@ -53,6 +53,7 @@ struct LauncherSettingsSheet: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Save", action: save) }
             }
             .onAppear { address = model.endpointText }
+            .onChange(of: address) { addressProblem = nil }
         }
     }
 

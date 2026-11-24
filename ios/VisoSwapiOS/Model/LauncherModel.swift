@@ -163,7 +163,9 @@ final class LauncherModel {
         let (qq, cc) = await (q, c)
         if let qq { quotas = qq }
         if let cc { checks = cc }
-        lastSlowRefresh = .now
+        // Quotas and logins are slow server-side: while any is still "pending", look again on the next pass.
+        let stillPending = qq == nil || cc == nil || qq?.pending == true
+        lastSlowRefresh = stillPending ? nil : .now
     }
 
     /// One pass of the polling loop: job progress every pass, cards every few passes while a job runs.
