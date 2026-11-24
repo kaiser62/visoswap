@@ -199,7 +199,9 @@ private struct LauncherCard: View {
                 .disabled(info == nil || working || info?.state == "down")
             Button("Logs", systemImage: "text.alignleft") { logTarget = target }
                 .labelStyle(.iconOnly)
+                .frame(minHeight: 44)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     static func duration(_ seconds: Int) -> String {
@@ -253,9 +255,9 @@ private struct JobRows: View {
                 Text(title).font(.footnote.weight(.semibold))
                 Spacer()
                 if job.isFinished {
-                    Button("Dismiss") { model.dismissJob(target) }.font(.caption.weight(.semibold))
+                    Button("Dismiss") { model.dismissJob(target) }.font(.caption.weight(.semibold)).buttonStyle(MinTargetButtonStyle())
                 } else {
-                    Button("Cancel") { Task { await model.cancel(target) } }.font(.caption.weight(.semibold))
+                    Button("Cancel") { Task { await model.cancel(target) } }.font(.caption.weight(.semibold)).buttonStyle(MinTargetButtonStyle())
                 }
             }
             if job.prompt != nil {

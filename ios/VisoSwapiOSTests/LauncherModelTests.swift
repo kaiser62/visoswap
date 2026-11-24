@@ -79,6 +79,30 @@ struct LauncherModelTests {
         guard case .unreachable = m.problem else { Issue.record("expected unreachable, got \(String(describing: m.problem))"); return }
     }
 
+    @Test func pollingStopsAfterWrongTokenUntilANewTokenIsSaved() async {
+        let stub = StubDashboard()
+        stub.error = APIError(status: 401, message: "x", kind: .unauthorized)
+        let (m, _, _) = makeModel(stub: stub)
+        await m.pollOnce()
+        await m.pollOnce()
+        await m.pollOnce()
+        #expect(m.problem == .wrongToken)
+        #expect(stub.calls.filter { $0 == "dashboard" }.count == 1)
+        stub.error = nil
+        m.saveToken("tok-NEWNEWNEW")
+        await m.pollOnce()
+        #expect(m.problem == nil && m.snapshot != nil)
+    }
+
+    @Test func rateLimitPausesPolling() async {
+        let stub = StubDashboard()
+        stub.error = APIError(status: 429, message: "slow down", kind: .http)
+        let (m, _, _) = makeModel(stub: stub)
+        await m.pollOnce()
+        await m.pollOnce()
+        #expect(stub.calls.filter { $0 == "dashboard" }.count == 1)
+    }
+
     @Test func plainHTTPOffTheLANIsRefusedAndAddressPersists() {
         let (m, _, defaults) = makeModel()
         #expect(m.saveEndpoint("http://example.com:8765") == .plainHTTPOffLAN)

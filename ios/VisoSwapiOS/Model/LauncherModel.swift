@@ -82,6 +82,7 @@ final class LauncherModel {
     @ObservationIgnored private var sessionToken: String?
     @ObservationIgnored private var lastSlowRefresh: Date?
     @ObservationIgnored private var pollPass = 0
+    @ObservationIgnored private var rateLimitedUntil: Date?
 
     init(keyStore: any KeyStoring, defaults: UserDefaults = .standard, factory: @escaping DashboardFactory = DashboardFactories.live) {
         self.keyStore = keyStore
@@ -152,8 +153,10 @@ final class LauncherModel {
             problem = nil
         } catch {
             problem = .from(error)
+            noteRateLimit()
             return
         }
+        rateLimitedUntil = nil
         await refreshSlow(api, force: force)
     }
 
@@ -171,13 +174,21 @@ final class LauncherModel {
     /// One pass of the polling loop: job progress every pass, cards every few passes while a job runs.
     func pollOnce() async {
         pollPass += 1
+        // Never hammer a dashboard that already said no: a wrong token waits for a new token or a manual refresh,
+        // and a rate limit waits a minute. Either would otherwise lock the phone out for longer.
+        if problem == .wrongToken { return }
+        if let until = rateLimitedUntil, until > .now { return }
         guard let api = makeAPI() else { return }
         for target in Self.targets { await pollJob(target, api: api) }
         let busy = hasActiveJob
         if !busy || pollPass % 3 == 0 {
-            do { snapshot = try await api.dashboard(refresh: false); problem = nil } catch { problem = .from(error); return }
+            do { snapshot = try await api.dashboard(refresh: false); problem = nil } catch { problem = .from(error); noteRateLimit(); return }
             if lastSlowRefresh.map({ Date.now.timeIntervalSince($0) > 30 }) ?? true { await refreshSlow(api, force: false) }
         }
+    }
+
+    private func noteRateLimit() {
+        if case .rateLimited = problem { rateLimitedUntil = .now.addingTimeInterval(60) }
     }
 
     var hasActiveJob: Bool { jobs.values.contains { !$0.isFinished } }
