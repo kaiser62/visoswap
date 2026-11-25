@@ -5,7 +5,7 @@
    a prompt are posted once and cleared. */
 const NAMES = { kaggle: "Kaggle", colab: "Colab" };
 const SUBS = { kaggle: "T4 x2 notebook kernel", colab: "L4 / T4 session" };
-const STATE_LABEL = { down: "Down", starting: "Starting", queued: "Queued", running: "Running", unreachable: "Unreachable", healthy: "Healthy", stopping: "Stopping", error: "Error", unknown: "Checking" };
+const STATE_LABEL = { down: "Down", starting: "Starting", queued: "Queued", running: "Running", unreachable: "Unreachable", stranded: "GPU idle", healthy: "Healthy", stopping: "Stopping", error: "Error", unknown: "Checking" };
 const $ = (id) => document.getElementById(id);
 let token = null;
 try { token = localStorage.getItem("vs_token"); } catch (e) { /* storage may be blocked */ }
@@ -186,6 +186,7 @@ function updateCard(t, d) {
   if (d.url) { r.link.href = d.mobile_url || d.url; r.link.textContent = d.url; }
   r.notes.replaceChildren();
   if (d.error) r.notes.append(h("div", { class: "note bad", text: d.error + (d.next ? " Next: " + d.next : "") }));
+  r.notes.append(...problemNotes(t, d));
   for (const w of d.warnings || []) r.notes.append(h("div", { class: "note", text: w }));
   r.meta.replaceChildren();
   metaRow(r.meta, "GPU", d.gpu);
@@ -205,11 +206,45 @@ function updateCard(t, d) {
     r.bar.setAttribute("role", "img");
     r.bar.setAttribute("aria-label", Math.round(pct) + " percent of the time cap left");
   }
-  const busy = d.busy || !!activeJob;
+  const busy = d.busy || (!!activeJob && activeTarget === t);
   r.start.disabled = busy || d.state === "healthy" || d.state === "running" || d.state === "unreachable";
   r.restart.disabled = busy || d.state === "down" || d.state === "queued";
   r.stop.disabled = busy || d.state === "down";
+  r.start.textContent = d.state === "stranded" ? "Retry setup" : "Start";
+  r.stop.textContent = d.state === "stranded" ? "Release GPU" : "Stop";
   if (!c.filled) { r.opts.fill(d.last_options || {}); c.filled = true; }
+}
+// ------------------------------------------------------------------ stuck or interrupted setups
+const doneJobs = new Set();
+async function cancelJob(t, job) {
+  const extra = t === "colab" ? " A GPU session that already exists keeps using compute units until you press Stop." : " A kernel that was already pushed keeps running until you press Stop.";
+  if (!(await ask("Cancel " + job.action + "?", "The launcher is stopped where it is." + extra, "Yes, stop it"))) return;
+  try { await post(`/api/jobs/${job.id}/cancel`); } catch (e) { say("Not cancelled: " + e.message, "bad"); }
+  loadDash(true);
+}
+// what the running action is doing and since when; quiet_s says how long the launcher has printed nothing
+function jobNote(t, job) {
+  const head = job.action + " running " + fmtDur(job.elapsed_s) + (job.quiet_s >= 60 ? ", no new output for " + fmtDur(job.quiet_s) : "");
+  const stuck = job.stalled ? " This may be stuck: cancel it, then retry, or press Stop to release the GPU." : "";
+  return h("div", {class: "note jobnote" + (job.stalled ? " bad" : "")},
+    h("strong", {text: head + "." + stuck}),
+    job.step ? h("div", {text: job.step}) : null,
+    job.last_line && job.last_line !== "== " + job.step ? h("div", {class: "muted small mono", text: job.last_line}) : null,
+    h("button", {class: "btn", type: "button", text: "Cancel " + job.action, onclick: () => cancelJob(t, job)}));
+}
+function problemNotes(t, d) {
+  const out = [];
+  if (d.incident) out.push(h("div", {class: "note bad", text: d.incident.message + " (" + fmtAge(Math.max(0, Date.now() / 1000 - d.incident.at)) + ")"}));
+  if (d.job) out.push(jobNote(t, d.job));
+  return out;
+}
+// a job started on another device, or before this page was reloaded: attach to it so its log and Cancel are here too
+function attachRunningJob() {
+  if (activeJob || !DASH) return;
+  for (const t of Object.keys(NAMES)) {
+    const job = DASH.targets[t] && DASH.targets[t].job;
+    if (job && !doneJobs.has(job.id)) { follow(job.id, t, job.action); return; }
+  }
 }
 function renderDash() {
   if (!DASH) return;
@@ -219,6 +254,7 @@ function renderDash() {
   $("livepill").hidden = !up && !DASH.fake;
   if (DASH.fake) { $("livepill").hidden = false; $("livetxt").textContent = "Fake mode"; $("livepill").className = "pill"; }
   else if (up) { $("livetxt").textContent = "Live"; $("livepill").className = "pill live"; }
+  attachRunningJob();
 }
 async function loadDash(force) {
   try {
@@ -252,13 +288,14 @@ setInterval(() => {
   if (document.hidden || !DASH || !DASH.targets) return;
   for (const t of Object.keys(DASH.targets)) {
     const d = DASH.targets[t], c = cards[t];
-    if (!c || d.uptime_s == null) continue;
+    if (!c || (d.uptime_s == null && !d.job)) continue;
     const dt = (Date.now() - lastFetch) / 1000;
-    updateCard(t, { ...d, uptime_s: d.uptime_s + dt, time_left_s: d.time_left_s == null ? null : Math.max(0, d.time_left_s - dt), age_s: d.age_s == null ? null : d.age_s + dt });
+    updateCard(t, { ...d, job: d.job && { ...d.job, elapsed_s: d.job.elapsed_s + dt, quiet_s: d.job.quiet_s + dt }, uptime_s: d.uptime_s == null ? null : d.uptime_s + dt, time_left_s: d.time_left_s == null ? null : Math.max(0, d.time_left_s - dt), age_s: d.age_s == null ? null : d.age_s + dt });
   }
 }, 15000);
 
 // ------------------------------------------------------------------ actions + live job
+let jobTimer = null, pollGen = 0;
 let activeJob = null, since = 0, activeAct = null, activeTarget = null, pending = null;
 async function runAction(t, act, options, confirmed) {
   say("");
@@ -268,7 +305,7 @@ async function runAction(t, act, options, confirmed) {
   } catch (e) { say("Refused: " + e.message, "bad"); }
 }
 function follow(job, t, act) {
-  activeJob = job; activeTarget = t; activeAct = act; since = 0; hidePrompt();
+  activeJob = job; activeTarget = t; activeAct = act; since = 0; hidePrompt(); clearTimeout(jobTimer); pollGen++;
   $("cancel").hidden = false;
   $("jobbox").hidden = false;
   $("log").textContent = "";
@@ -285,8 +322,10 @@ function setJobState(s) {
 }
 async function pollJob() {
   if (!activeJob) return;
+  const gen = pollGen, again = (ms) => { clearTimeout(jobTimer); jobTimer = setTimeout(pollJob, ms); };
   try {
     const j = await api(`/api/jobs/${activeJob}?since=${since}`);
+    if (gen !== pollGen) return;                  // a newer job is being followed
     const log = $("log");
     if (j.lines.length) {
       const stick = log.scrollTop + log.clientHeight >= log.scrollHeight - 30;
@@ -295,13 +334,14 @@ async function pollJob() {
     }
     since = j.next;
     setJobState(j.state);
-    if (j.state === "waiting" && j.prompt) { showPrompt(j.prompt); setTimeout(pollJob, 1500); return; }
+    if (j.state === "waiting" && j.prompt) { showPrompt(j.prompt); again(1500); return; }
     hidePrompt();
-    if (j.state === "running") { setTimeout(pollJob, 1000); return; }
+    if (j.state === "running") { again(1000); return; }
     finishJob(j);
-  } catch (e) { if (e.message !== "auth") setTimeout(pollJob, 3000); }
+  } catch (e) { if (e.message !== "auth" && gen === pollGen) again(3000); }
 }
 function finishJob(j) {
+  doneJobs.add(activeJob);
   const r = j.result || {}, t = activeTarget, act = activeAct;
   activeJob = null;
   $("cancel").hidden = true;
@@ -397,7 +437,7 @@ async function loadQuotas(force) {
 
 // ------------------------------------------------------------------ logs
 const LOG_SOURCES = [["kaggle", "job", "Kaggle - launcher job"], ["colab", "job", "Colab - launcher job"], ["kaggle", "kernel", "Kaggle - kernel (remote)"],
-  ["colab", "uvicorn", "Colab - uvicorn (remote)"], ["colab", "tunnel", "Colab - tunnel (remote)"]];
+  ["colab", "uvicorn", "Colab - uvicorn (remote)"], ["colab", "deps", "Colab - dependency install (remote)"], ["colab", "tunnel", "Colab - tunnel (remote)"]];
 for (const [t, s, l] of LOG_SOURCES) $("lgsrc").append(h("option", { value: t + "/" + s, text: l }));
 function renderLogLink(r, s) {
   // `kaggle kernels logs` prints nothing without -f while a kernel is still starting, so the

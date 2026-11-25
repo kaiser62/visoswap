@@ -16,10 +16,11 @@ from vs_common import http_get, write_private
 
 KAGGLE_DEFAULT_MAX_MIN = 90        # MAX_RUNTIME_MIN in visoswap_kaggle.ipynb
 HEALTH_KEYS = ("status", "concurrency", "auth", "default_backend", "version", "ffmpeg", "ytdlp")
-STATES = ("down", "starting", "queued", "running", "unreachable", "healthy", "stopping", "error", "unknown")
+STATES = ("down", "starting", "queued", "running", "unreachable", "stranded", "healthy", "stopping", "error", "unknown")
 STATE_HELP = {
     "down": "not running", "starting": "an action is starting it", "queued": "waiting for a GPU",
     "unreachable": "the platform says it runs, but nothing answers: it may be dead or still booting",
+    "stranded": "a GPU session is held but no backend is serving: it still uses compute units",
     "healthy": "running and answering", "stopping": "being stopped", "error": "needs attention", "unknown": "checking...",
 }
 
@@ -203,7 +204,10 @@ def normalize_state(target: str, status: Optional[dict], busy_action: Optional[s
         # healthy means the backend answered /api/health. Anything else is a claim the
         # platform has not backed up, including "no URL to probe at all".
         return "healthy" if status.get("healthy") else "unreachable"
-    if raw in ("MISSING", "COMPLETE", "CANCEL", "NO_SESSION", "SESSION_ONLY", "DRY-RUN"):
+    if raw == "SESSION_ONLY":
+        # not "down": the session bills, so the card must keep Stop (every client disables it on "down")
+        return "stranded"
+    if raw in ("MISSING", "COMPLETE", "CANCEL", "NO_SESSION", "DRY-RUN"):
         return "down"
     if raw in ("ERROR", "AUTH", "UNKNOWN"):
         return "error"
@@ -224,7 +228,8 @@ def compose_target(target: str, status: Optional[dict], health: Optional[dict], 
         "health": health, "concurrency": (health or {}).get("concurrency"), "auth": (health or {}).get("auth"),
         "gpu": None, "process_mode": None, "settings": None, "session": status.get("session"), "kernel": status.get("kernel"),
         "uptime_s": None, "uptime_source": None, "max_minutes": None, "time_left_s": None, "last_options": rec.get("last_options") or {},
-        "warnings": [],
+        "warnings": [], "job": None,
+        "incident": rec.get("incident") if st != "healthy" and not busy_action else None,
     }
     # An unreachable run still holds a GPU and still bills, so it is "live" for the
     # purposes of what the card offers and shows (uptime, Stop). It is only excluded
@@ -237,8 +242,8 @@ def compose_target(target: str, status: Optional[dict], health: Optional[dict], 
             out["process_mode"] = process_mode(status.get("settings"))
         if live and status.get("uptime_s") is not None:
             out["uptime_s"], out["uptime_source"] = int(status["uptime_s"]), "backend process age"
-        if raw == "SESSION_ONLY":
-            out["warnings"].append("A Colab GPU session exists but the backend is not running: it still uses compute units. Start (or Stop) it.")
+        if raw == "SESSION_ONLY" and not busy_action:
+            out["warnings"].append("A Colab GPU session exists but the backend is not running: it still uses compute units. Retry setup (Start) to finish it, or release the GPU (Stop) to end the billing.")
     else:
         out["gpu"] = "T4 x2 (requested)" if raw in ("RUNNING", "QUEUED") else None
         start = status.get("started_at") if raw == "RUNNING" else None

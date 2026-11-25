@@ -5,6 +5,7 @@ Env switches (all optional):
   FAKE_NEEDS_LOGIN=1     launch and --check fail until a (fake) login succeeds
   FAKE_FORCE_STATE=      queued | error | session_only | down: what --status reports regardless of launches (screenshots, tests)
   FAKE_GPU_LEFT=18.92    Kaggle GPU hours remaining      FAKE_UNITS=233.55  Colab compute units      FAKE_QUOTA_FAIL=1
+  FAKE_HANG=1            launch/restart start a child process, print one step, then go silent (a stuck setup)
   FAKE_LAUNCH_FAIL=1     launch fails                    FAKE_LOGS_FAIL=1   remote logs unavailable
 """
 import json, os, sys, time
@@ -128,6 +129,14 @@ elif "--down" in args:
 elif not logged_in():
     out(t="result", ok=False, error=f"{target} login: not logged in", next="log in",
         checks=[{"id": AUTH_ID, "service": f"{target} login", "state": "invalid", "detail": "not logged in", "fix": "log in", "runnable": True, "blocking": True, "extra": "x"}])
+elif os.environ.get("FAKE_HANG"):
+    import subprocess
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])   # stands in for a stuck `colab exec`
+    os.makedirs(home, exist_ok=True)
+    open(os.path.join(home, f"fake_child_{target}.pid"), "w").write(str(child.pid))
+    out(t="step", msg="Provision: waiting (fake hang)")
+    out(t="log", msg="installing FAKE_TOKEN=eyJhbGciOiJIUzI1NiJ9abcdefghijklmnop")
+    time.sleep(120)
 elif os.environ.get("FAKE_LAUNCH_FAIL"):
     out(t="step", msg="starting (fake)")
     out(t="result", ok=False, error="fake launch failure", next="see the job log")

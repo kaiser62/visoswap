@@ -10,6 +10,8 @@ if cmd == "sessions":
     if os.path.exists(sf) and open(sf).read().strip(): print(open(sf).read(), end="")
     else: print("[colab] No active sessions found on server.")   # what the real CLI prints
 elif cmd == "new":
+    if os.environ.get("FAKE_NEW_PRECONDITION"):
+        print("TooManyAssignmentsError:                                    |\n[colab] Allocation refused (precondition failed)."); sys.exit(1)
     if os.environ.get("FAKE_NEW_FAIL"): print("Error: Service Unavailable"); sys.exit(1)
     if os.environ.get("FAKE_NEW_REJECT"):
         print("Error: Backend rejected accelerator L4: quota or entitlement. Try a different one (e.g. --gpu T4)."); sys.exit(1)

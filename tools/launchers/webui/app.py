@@ -56,6 +56,7 @@ RESULT_FIELDS = ("ok", "state", "healthy", "url", "mobile_url", "summary", "erro
                  "configured", "log_url", "tunnel", "quota", "lines", "started_at", "started_source", "uptime_s", "settings",
                  "login_required", "sha", "uvicorn")
 MAX_LINES = 2000
+JOB_QUIET_S = 300            # a running job silent this long is flagged on its card
 STATUS_TTL = 20.0
 QUOTA_TTL = 600.0
 QUOTA_MIN_AGE = 30.0
@@ -120,6 +121,18 @@ class State:
         self.fail_times: Dict[str, Deque[float]] = {}
         self.action_times: Deque[float] = deque()
 
+    def recover(self) -> None:
+        """Jobs live in memory. One still marked on disk was cut off by a restart: say so instead of forgetting it."""
+        for t in TARGETS:
+            cut = self.store.get(t).get("active_job")
+            if not isinstance(cut, dict):
+                continue
+            action = str(cut.get("action", "action"))
+            msg = (f"The dashboard restarted while '{action}' was running, so that run was cut off. A GPU session or kernel may still be "
+                   f"running and using quota: check the card, then retry or press Stop.")
+            self.store.update(t, active_job=None, incident={"kind": "interrupted", "action": action, "at": time.time(), "message": msg})
+            self.joblog.append(t, [f"INTERRUPTED: {msg}"])
+
     def redactor(self) -> Redactor:
         r = Redactor([self.token])
         for t in TARGETS:
@@ -139,6 +152,7 @@ def state() -> State:
     global S
     if S is None:
         S = State()
+        S.recover()
     return S
 
 
@@ -180,15 +194,17 @@ def spawn(target: str, op: str, options: Optional[dict], stdin_text: Optional[st
 
 
 def run_launcher(target: str, op: str, options: Optional[dict] = None, on_line=None, timeout: float = 4 * 3600,
-                 stdin_text: Optional[str] = None, job: Optional[dict] = None, extra_secrets=(), confirm: bool = False) -> dict:
-    """job != None: relay mode. stdin stays open so the input endpoint can answer the launcher's prompt events."""
+                 stdin_text: Optional[str] = None, job: Optional[dict] = None, extra_secrets=(), confirm: bool = False,
+                 relay: bool = False) -> dict:
+    """job != None: the process is kept on the job so Cancel can kill it. relay: stdin stays open so the input endpoint
+    can answer the launcher's prompt events. The timeout also ends a launcher that has gone silent."""
     st = state()
     red = st.redactor()
     for s in (stdin_text or "", *extra_secrets):
         red.add(s.strip())
     result: dict = {"ok": False, "error": "launcher produced no result"}
     try:
-        p = spawn(target, op, options, stdin_text, job is not None, confirm)
+        p = spawn(target, op, options, stdin_text, relay, confirm)
     except ValueError as e:
         return {"ok": False, "error": red(str(e))}
     except B.BridgeError as e:
@@ -196,7 +212,16 @@ def run_launcher(target: str, op: str, options: Optional[dict] = None, on_line=N
     if job is not None:
         job["proc"] = p
         job["redactor"] = red
-    t0 = time.time()
+        if job.get("cancelled"):                    # Cancel arrived while the process was being started
+            _kill(p)
+    timed_out = threading.Event()
+
+    def expire():
+        timed_out.set()
+        _kill(p)
+    watchdog = threading.Timer(timeout, expire)
+    watchdog.daemon = True
+    watchdog.start()
     try:
         for raw in p.stdout:
             raw = raw.rstrip("\n")
@@ -208,24 +233,39 @@ def run_launcher(target: str, op: str, options: Optional[dict] = None, on_line=N
                 obj = {"t": "log", "msg": raw}
             if obj.get("t") == "result":
                 result = clean_result(redact_obj(red, obj))
-            elif obj.get("t") == "prompt" and job is not None:
+            elif obj.get("t") == "prompt" and job is not None and relay:
                 job["prompt"] = {"kind": "code" if obj.get("kind") == "code" else "secret", "msg": red(str(obj.get("msg", "")))[:300],
                                  "url": safe_google_url(obj.get("url"))}
                 job["state"] = "waiting"
             elif on_line:
                 on_line(red(str(obj.get("msg", ""))), obj.get("t"))
-            if time.time() - t0 > timeout:
-                p.kill()
-                result = {"ok": False, "error": "timed out"}
-                break
     finally:
+        watchdog.cancel()
         if p.poll() is None and job is not None and job.get("cancelled"):
-            p.kill()
+            _kill(p)
         p.wait()
+        if timed_out.is_set():
+            result = {"ok": False, "error": "timed out"}
         if job is not None:
             job.pop("proc", None)
             job["prompt"] = None
     return result
+
+
+def _kill(p) -> None:
+    if p is not None:
+        execution.kill_tree(p)
+
+
+def job_view(target: str, now: float) -> Optional[dict]:
+    """The running action on a card, so any browser or phone can see its progress, attach to it and cancel it."""
+    st = state()
+    j = st.jobs.get(st.busy.get(target) or "")
+    if not j or j["state"] not in ("running", "waiting"):
+        return None
+    quiet = int(max(0, now - j.get("last_at", j["started"])))
+    return {"id": j["id"], "action": j["action"], "state": j["state"], "elapsed_s": int(max(0, now - j["started"])), "quiet_s": quiet,
+            "stalled": j["state"] == "running" and quiet >= JOB_QUIET_S, "step": j.get("step", ""), "last_line": j["lines"][-1] if j["lines"] else ""}
 
 
 def busy_action(target: str) -> Optional[str]:
@@ -245,12 +285,31 @@ def drop_caches(target: str, quota: bool = False, mutated: bool = False) -> None
         st.cache.drop(k, keep_value=not mutated)
 
 
+def _record_outcome(st, target: str, action: str, job: dict) -> None:
+    """Keep a failed start/stop on the card (it survives reloads and restarts) until something succeeds."""
+    if action in READONLY_ACTIONS or action == "login":
+        return
+    r = job.get("result") or {}
+    st.store.update(target, active_job=None)
+    if r.get("ok"):
+        st.store.update(target, incident=None)
+        return
+    msg = f"The last {action} failed: {r.get('error') or 'unknown error'}"
+    if r.get("next"):
+        msg += f" Next: {r['next']}"
+    if job.get("cancelled"):
+        msg = f"The last {action} was cancelled. A GPU session it created may still be running: if the card shows it as idle, release the GPU (Stop)."
+    st.store.update(target, incident={"kind": "failed", "action": action, "at": time.time(), "message": msg[:600]})
+
+
 def start_job(target: str, action: str, options: Optional[dict] = None, confirm: bool = False) -> str:
     st = state()
     jid = uuid.uuid4().hex[:12]
     job = {"id": jid, "target": target, "action": action, "state": "running", "lines": [], "result": None, "started": time.time(), "prompt": None}
     st.jobs[jid] = job
     st.busy[target] = jid
+    if action not in READONLY_ACTIONS and action != "login":      # on disk, so a dashboard restart can tell it was cut off
+        st.store.update(target, active_job={"action": action, "started": job["started"]})
     peek = st.cache.peek(f"status:{target}")
     was_up = bool(peek and peek[0].get("healthy"))
     if len(st.jobs) > 50:
@@ -263,10 +322,13 @@ def start_job(target: str, action: str, options: Optional[dict] = None, confirm:
         try:
             def on_line(msg, t):
                 line = ("== " if t == "step" else "") + msg
+                job["last_at"] = time.time()
+                if t == "step":
+                    job["step"] = msg
                 job["lines"].append(line)
                 del job["lines"][:-MAX_LINES]
                 st.joblog.append(target, [line])
-            job["result"] = run_launcher(target, action, options, on_line, job=job if action in RELAY_ACTIONS else None, confirm=confirm)
+            job["result"] = run_launcher(target, action, options, on_line, job=job, relay=action in RELAY_ACTIONS, confirm=confirm)
             job["state"] = "done" if job["result"].get("ok") else "failed"
             if job.get("cancelled"):
                 job["state"], job["result"] = "failed", {"ok": False, "error": "cancelled"}
@@ -282,6 +344,7 @@ def start_job(target: str, action: str, options: Optional[dict] = None, confirm:
             job["result"] = {"ok": False, "error": f"web UI error: {type(e).__name__}"}
             job["state"] = "failed"
         finally:
+            _record_outcome(st, target, action, job)
             with st.lock:
                 st.busy.pop(target, None)
             # a read-only action (status/check/quota) never changes the world; a successful start/stop/login
@@ -334,6 +397,8 @@ def _status_fn(target: str):
         rec = st.store.get(target)
         if raw == "RUNNING" and res.get("healthy") and not rec.get("started_at"):
             st.store.update(target, started_at=now, started_source="first seen healthy by the dashboard")
+        if raw == "RUNNING" and res.get("healthy") and rec.get("incident"):
+            st.store.update(target, incident=None)
         elif raw in ("MISSING", "COMPLETE", "CANCEL", "NO_SESSION") and rec.get("started_at"):
             st.store.update(target, started_at=None, started_source=None, max_minutes=None)
     return {**res, "health_detail": health, "ts": now}
@@ -492,6 +557,7 @@ def dashboard(refresh: int = 0):
         v, age, pending, busy = _status(t, bool(refresh), block=False)
         ba = busy_action(t) if busy else None
         out[t] = D.compose_target(t, v or None, (v or {}).get("health_detail"), st.store.get(t), ba, now, age, pending and not v)
+        out[t]["job"] = job_view(t, now) if ba else None
         any_pending = any_pending or pending
     br = {"configured": bool(bridge_url()), "targets": [t for t in TARGETS if use_bridge(t)], "ok": None, "detail": ""}
     if br["configured"]:
@@ -635,9 +701,7 @@ def job_cancel(job_id: str):
     if not j or j["state"] not in ("running", "waiting"):
         raise HTTPException(409, "not running")
     j["cancelled"] = True
-    p = j.get("proc")
-    if p:
-        p.kill()
+    _kill(j.get("proc"))
     return {"ok": True}
 
 

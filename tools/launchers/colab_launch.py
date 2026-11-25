@@ -22,6 +22,7 @@ import re
 import shutil
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -38,10 +39,20 @@ REMOTE_TOKEN = "/content/cf_token"
 REMOTE_API_KEY = "/content/api_key"      # VISOSWAP_API_KEY for uvicorn; no file = auth off
 API_KEY_BAD = re.compile(r'[\s;,"\\]')
 RETRY_INTERVAL_S = 30
+POLL_DROPS = 5                 # marker-less replies in a row before a polled step gives up (one dropped exec is routine)
+DEPS_LIMIT_S = 40 * 60
+DEPS_STALL_S = 10 * 60         # the install log has not grown for this long
+HEARTBEAT_S = 60
+REFUSED = "Colab refused the assignment: too many active sessions, or a temporary usage or capacity limit"
 DEFAULT_GPU = "L4"       # L4 burns compute units while it exists (see `colab usage`); T4 is the cheaper option (--gpu T4)
 
 
 # ----------------------------------------------------------------- pure logic
+def _dur(seconds: float) -> str:
+    m, s = divmod(int(max(0, seconds)), 60)
+    return f"{m}m{s:02d}s" if m else f"{s}s"
+
+
 def parse_sessions(out: str) -> List[Dict[str, str]]:
     """`[t4] gpu-t4-s-usw4b0-... | Hardware: T4 | Shape: Standard | Variant: GPU` -> dicts."""
     res = []
@@ -116,6 +127,8 @@ class Colab:
         self.gpu = (cfg.get("COLAB_GPU") or DEFAULT_GPU).upper()
         self.session = cfg.get("COLAB_SESSION") or self.gpu.lower()
         self.ref = cfg.get("VISOSWAP_REF") or "master"
+        self.held: Optional[str] = None      # set once this run knows a session exists (it bills until --down)
+        self.heartbeat_s, self._drops = HEARTBEAT_S, 0
 
     def c(self, *args, mutating=False, timeout=120):
         r = self.run.run([self.exe, *args], mutating=mutating, timeout=timeout)
@@ -160,6 +173,7 @@ class Colab:
                 return self.session
             r = self.c("new", "-s", self.session, "--gpu", self.gpu, mutating=True, timeout=300)
             why = re.search(r"Service Unavailable|Backend rejected[^\n]*|quota[^.\n]*|[A-Za-z]*Error[^|\n]*", r.out)
+            refused = REFUSED if re.search(r"TooManyAssignments|Allocation refused|precondition failed", r.out) else ""
             if re.search(r"rejected accelerator|quota or entitlement", r.out, re.I) and choose_session(self.sessions(), self.session)["action"] == "create":
                 # a permanent refusal for this account/GPU, not a capacity blip: retrying for 30 minutes cannot help
                 raise LaunchError(f"Colab refused a {self.gpu} for this account: " + (why.group(0)[:160] if why else "quota or entitlement"),
@@ -167,7 +181,7 @@ class Colab:
             if choose_session(self.sessions(), self.session)["action"] != "create":
                 self.rep.log(f"attempt {n}: {self.gpu} assigned")
                 return self.session
-            self.rep.log(f"attempt {n}: {why.group(0) if why else (r.out.splitlines() or ['no output'])[-1][:80]}")
+            self.rep.log(f"attempt {n}: {refused or why.group(0) if refused or why else (r.out.splitlines() or ['no output'])[-1][:80]}")
             if self.clock() - t0 + RETRY_INTERVAL_S > max_wait:
                 raise LaunchError(f"no {self.gpu} became available within {max_wait // 60} min",
                                   "retry later, raise --max-wait, or try the other GPU (--gpu T4 / --gpu L4); capacity is often short at peak hours")
@@ -206,8 +220,26 @@ class Colab:
                               "the runtime may be disconnected; run `colab status -s %s` and consider --restart" % self.session)
         return json.loads(m.group(1))
 
+    @contextlib.contextmanager
+    def _heartbeat(self, name: str):
+        """A blocking step prints nothing until it returns: say that the launcher is still waiting."""
+        done = threading.Event()
+        t0 = time.monotonic()
+
+        def beat():
+            while not done.wait(self.heartbeat_s):
+                self.rep.log(f"{name}: still waiting for the VM ({_dur(time.monotonic() - t0)})")
+        th = threading.Thread(target=beat, daemon=True)
+        th.start()
+        try:
+            yield
+        finally:
+            done.set()
+            th.join(5)
+
     def step(self, name: str, script: str, timeout: int, **cfg):
-        out = self.remote(name, script, timeout, **cfg)
+        with self._heartbeat(name):
+            out = self.remote(name, script, timeout, **cfg)
         if self.run.dry_run:
             return out
         ok, why = markers(out, name)
@@ -215,19 +247,66 @@ class Colab:
             raise LaunchError(f"remote step '{name}' failed: {why}", f"see `colab_launch.py --logs`, then re-run (every step is idempotent)")
         return out
 
+    def _poll(self, name: str, script: str, timeout: int, **cfg) -> Optional[str]:
+        """One short exec of a polled remote job. None = the reply carried no marker (dropped exec); after
+        POLL_DROPS of those in a row the runtime is treated as lost."""
+        out = self.remote(name, script, timeout, **cfg)
+        if self.run.dry_run or re.search(rf"VS_(OK|FAIL|PENDING) {name}\b", out):
+            self._drops = 0
+            return out
+        self._drops += 1
+        last = (out.strip().splitlines() or ["no output"])[-1][:100]
+        if self._drops >= POLL_DROPS:
+            self._drops = 0
+            raise LaunchError(f"lost contact with the Colab runtime during '{name}' ({last})",
+                              "the job keeps running on the VM if it is alive: launch again to pick it up, or Stop to release the GPU")
+        self.rep.log(f"{name}: no answer from the VM ({self._drops}/{POLL_DROPS}): {last}")
+        self.sleep(10)
+        return None
+
+    def deps(self, limit: int = DEPS_LIMIT_S, stall: int = DEPS_STALL_S):
+        """Install dependencies as a detached remote job, watched with short execs. Fails early when its log stops moving."""
+        t0 = self.clock()
+        start, self._drops = True, 0
+        while True:
+            out = self._poll("deps", vs_remote.DEPS, 120, poll=30, start=start, kill=False)
+            quiet, why = 0, ""
+            if out is not None:
+                start = False
+                if self.run.dry_run or "VS_OK deps" in out:
+                    return
+                m = re.search(r"VS_PENDING deps (\d+) ?(.*)", out)
+                if not m:
+                    raise LaunchError(f"remote step 'deps' failed: {markers(out, 'deps')[1]}",
+                                      "see the 'deps' log, then launch again (every step is idempotent)")
+                quiet = int(m.group(1))
+                self.rep.log(f"deps: {_dur(self.clock() - t0)} | {m.group(2).strip()[:140] or 'starting'}"
+                             + (f" | no new output for {_dur(quiet)}" if quiet >= 120 else ""))
+            if quiet >= stall:
+                why = f"dependency install printed no output for {quiet // 60} min"
+            elif self.clock() - t0 > limit:
+                why = f"dependency install is still running after {limit // 60} min"
+            if why:
+                self.remote("deps", vs_remote.DEPS, 90, poll=0, start=False, kill=True)
+                raise LaunchError(why + " (stopped the install on the VM)",
+                                  "see the 'deps' log; launch again, or Stop to release the GPU")
+
     def models(self, limit: int = 3300):
         """Model download runs as a detached remote job; poll it with short execs until it reports OK/FAIL."""
         t0 = self.clock()
+        self._drops = 0
         while True:
-            out = self.remote("models", vs_remote.MODELS, 400, poll=200)
-            if self.run.dry_run or "VS_OK models" in out:
-                return
-            if "VS_PENDING models" not in out:
-                ok, why = markers(out, "models")
-                raise LaunchError(f"remote step 'models' failed: {why}", "see /content/models.log via --logs; re-run (the download resumes)")
+            out = self._poll("models", vs_remote.MODELS, 400, poll=200)
+            if out is not None:
+                if self.run.dry_run or "VS_OK models" in out:
+                    return
+                if "VS_PENDING models" not in out:
+                    ok, why = markers(out, "models")
+                    raise LaunchError(f"remote step 'models' failed: {why}", "see /content/models.log via --logs; re-run (the download resumes)")
             if self.clock() - t0 > limit:
                 raise LaunchError("model download is still running after %d min" % (limit // 60), "re-run the launcher; the download continues on the VM")
-            self.rep.log("models: still downloading")
+            if out is not None:
+                self.rep.log("models: still downloading")
 
     def stop_session(self):
         """The ONLY place that builds a `stop` command. Reached only via --down."""
@@ -251,6 +330,14 @@ class Colab:
 
     def upload_api_key(self, key: str):
         self._upload_secret(key, REMOTE_API_KEY, "API key")
+
+
+def billing_note(exc: LaunchError, session: Optional[str]) -> str:
+    """The launcher never stops a session on failure (a GPU is hard to get), so say that it is still costing."""
+    if not session:
+        return exc.next_action
+    note = f"GPU session '{session}' is still running and uses compute units: launch again to retry, or press Stop (--down) to release it."
+    return f"{exc.next_action}. {note}" if exc.next_action else note
 
 
 def saved_url() -> Optional[str]:
@@ -457,6 +544,7 @@ def launch(args, cfg, rep, run, co: Colab, fetch=vs_cf.default_fetch, home=None)
     rep.step("Provision: session")
     if co.ensure_session(args.max_wait) is None:
         return {"ok": True, "state": "dry-run", "summary": "dry run: no session exists; the real run would request a GPU session, then set up and start the backend"}
+    co.held = co.session
     probe = co.probe()
     rep.log(f"GPU: {probe.get('gpu') or 'NONE'}; repo {probe.get('sha') or 'not cloned'}; models {probe.get('models', 0)}; "
             f"backend {'up' if probe.get('health') else 'down'}")
@@ -487,7 +575,7 @@ def launch(args, cfg, rep, run, co: Colab, fetch=vs_cf.default_fetch, home=None)
                               "check --logs tunnel; use --restart to restart both processes")
         return finish(args, url, rep)
     if "deps" in steps:
-        co.step("deps", vs_remote.DEPS, 1800)
+        co.deps()
     repo_out = co.step("repo", vs_remote.REPO_STEP, 900)
     co.models()
     if args.setup:
@@ -550,6 +638,7 @@ def restart(args, cfg, rep, run, co: Colab) -> dict:
     if d["action"] != "reuse":
         raise LaunchError("no Colab session to restart processes in", "run the launcher without --restart to create one")
     co.session = d["session"]
+    co.held = co.session
     probe = co.probe()
     url = None if cfg.get("TUNNEL_MODE") == "quick" or args.tunnel == "quick" else resolve_url(cfg, probe)
     extra = apply_api_key(args, cfg, rep, co)
@@ -650,7 +739,7 @@ def build_parser():
                    help="require this access key (VISOSWAP_API_KEY): file mode 600, uploaded as a 600 file, restarts uvicorn "
                         "(VISOSWAP_API_KEY_FILE in colab.env does the same on every launch)")
     k.add_argument("--no-api-key", action="store_true", help="remove the access key from the VM and restart without auth")
-    ap.add_argument("--logs", nargs="?", const="both", choices=("uvicorn", "tunnel", "both"), help="show remote logs")
+    ap.add_argument("--logs", nargs="?", const="both", choices=("uvicorn", "tunnel", "deps", "both"), help="show remote logs")
     ap.add_argument("--lines", type=int, default=60)
     ap.add_argument("--colab-token-stdin", action="store_true", help="read a Colab authorized-user token file from stdin and import it (backup login; works without a keyring)")
     return ap
@@ -699,7 +788,8 @@ def main(argv=None) -> int:
         rep.result(ok, **res)
         return 0 if ok else 1
     except LaunchError as e:
-        rep.result(False, error=str(e), next=e.next_action,
+        mutating = not (args.check or args.status or args.logs or args.quota or args.down)
+        rep.result(False, error=str(e), next=billing_note(e, co.held if mutating else None),
                    **({"checks": [c.as_dict() for c in e.checks]} if hasattr(e, "checks") else {}))
         return 1
     except KeyboardInterrupt:

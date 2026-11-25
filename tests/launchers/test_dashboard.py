@@ -209,7 +209,7 @@ def test_compose_colab_process_mode_and_session_only_warning():
     assert c["gpu"] == "NVIDIA L4" and c["uptime_s"] == 125 and c["process_mode"] == "threads" and c["time_left_s"] is None
     assert D.process_mode({}) .startswith("auto") and D.process_mode({"VISOSWAP_PROCESS_WORKERS": "1"}) == "processes" and D.process_mode(None) is None
     so = D.compose_target("colab", {"ok": True, "state": "SESSION_ONLY", "healthy": False, "gpu": "NVIDIA L4", "settings": {}}, None, {}, None, now)
-    assert so["state"] == "down" and "compute units" in so["warnings"][0]
+    assert so["state"] == "stranded" and "compute units" in so["warnings"][0]
 
 
 def test_quota_view_thresholds():
@@ -336,7 +336,7 @@ def test_start_rejects_bad_options_with_400(tmp_path, monkeypatch):
 
 
 def test_dashboard_states_queued_error_session_only(tmp_path, monkeypatch):
-    for force, t, want in (("queued", "kaggle", "queued"), ("error", "kaggle", "error"), ("session_only", "colab", "down")):
+    for force, t, want in (("queued", "kaggle", "queued"), ("error", "kaggle", "error"), ("session_only", "colab", "stranded")):
         monkeypatch.setenv("FAKE_FORCE_STATE", force)
         A, c, H = _webui(tmp_path, monkeypatch)
         d = dash(c, H)["targets"][t]
@@ -822,11 +822,11 @@ def test_a_dead_colab_runtime_reports_a_stopped_backend_not_an_error():
     assert "did not answer the probe" in res["summary"]
 
 
-def test_a_dead_colab_runtime_renders_down_with_a_billing_warning():
+def test_a_dead_colab_runtime_renders_stranded_with_a_billing_warning():
     st = {"ok": True, "state": "SESSION_ONLY", "healthy": False, "url": "https://clswap.example.org",
           "session": "l4", "settings": {}, "probe_failed": True}
     card = D.compose_target("colab", st, None, {}, None, 1_000_000.0)
-    assert card["state"] == "down"
+    assert card["state"] == "stranded"
     assert any("compute units" in w for w in card["warnings"])
 
 

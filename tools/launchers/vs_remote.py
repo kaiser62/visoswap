@@ -57,19 +57,36 @@ print("VS_PROBE " + json.dumps({
 print("VS_OK probe")
 '''
 
+# Dependency install runs as a DETACHED job on the VM, like the model download: one blocking `colab exec` for the whole
+# install gave no output for up to 31 minutes, and a stalled one looked exactly like a slow one. The launcher polls this
+# script with short execs. CFG start=True (first poll) may start the job; later polls only watch it; kill=True ends it.
 DEPS = HEADER + '''
+LOG = "/content/deps.log"; JOB = "/content/deps_job.py"
+JOB_CODE = r"""
+import importlib.util, shutil, subprocess, sys
+def sh(cmd, timeout=None):
+    r = subprocess.run(cmd, shell=isinstance(cmd, str), capture_output=True, text=True, timeout=timeout)
+    return r.returncode, (r.stdout + r.stderr)
+def stream(cmd, timeout):          # output goes straight to the log, so the launcher can see it move
+    print("$", cmd if isinstance(cmd, str) else " ".join(cmd[1:]), flush=True)
+    try:
+        return subprocess.run(cmd, shell=isinstance(cmd, str), timeout=timeout).returncode
+    except subprocess.TimeoutExpired:
+        print("timed out after %d s" % timeout, flush=True); return 124
+def fail(why):
+    print("DEPS_FAIL " + why, flush=True); sys.exit(0)
 PIP = {"pydantic_settings": "pydantic-settings", "yt_dlp": "yt-dlp", "ftfy": "ftfy", "regex": "regex", "numexpr": "numexpr",
        "onnxsim": "onnxsim", "kornia": "kornia", "skimage": "scikit-image", "psutil": "psutil", "onnx": "onnx",
        "fastapi": "fastapi", "uvicorn": "uvicorn[standard]", "aiosqlite": "aiosqlite", "httpx": "httpx", "multipart": "python-multipart",
        "cv2": "opencv-python", "PIL": "Pillow", "requests": "requests", "tqdm": "tqdm", "pydantic": "pydantic"}   # the last five were missing on the first real L4 deploy
 need = [p for m, p in PIP.items() if importlib.util.find_spec(m) is None]
 def pip(*a):
-    rc, out = sh([sys.executable, "-m", "pip", "install", "-q", "--no-cache-dir", *a], timeout=1500)
-    if rc: print(out[-800:]); print("VS_FAIL deps pip " + " ".join(a)[:80]); sys.exit(0)
+    if stream([sys.executable, "-u", "-m", "pip", "install", "--progress-bar", "off", "--no-cache-dir", *a], 1500):
+        fail("pip " + " ".join(a)[:80])
 if need:
-    print("installing:", " ".join(need)); pip(*need)
+    print("installing:", " ".join(need), flush=True); pip(*need)
 if not shutil.which("ffmpeg"):
-    sh("apt-get update -qq && apt-get install -y -qq ffmpeg >/dev/null 2>&1", timeout=600)
+    stream("apt-get update && apt-get install -y ffmpeg", 600)
 # onnxruntime-gpu must match torch's CUDA major (same rule as visoswap_kaggle.ipynb cell 4); torch is never touched
 rc, cu = sh([sys.executable, "-c", "import torch;print((torch.version.cuda or '0').split('.')[0])"])
 cu = cu.strip().splitlines()[-1] if cu.strip() else "0"
@@ -77,15 +94,43 @@ rc, prov = sh([sys.executable, "-c", "import onnxruntime as o;v=tuple(int(x) for
 # the provider list only says the wheel was BUILT with CUDA: also require the wheel generation to match torch's CUDA major
 # (onnxruntime-gpu >=1.27 is CUDA 13, older is CUDA 12), otherwise the libraries will not load at session creation
 if not prov.strip().startswith("True") or prov.strip().endswith("True") != (cu != "12"):
-    print("CUDA major from torch:", cu, "| installed onnxruntime:", prov.strip())
-    sh([sys.executable, "-m", "pip", "uninstall", "-y", "onnxruntime", "onnxruntime-gpu"])
+    print("CUDA major from torch:", cu, "| installed onnxruntime:", prov.strip(), flush=True)
+    stream([sys.executable, "-m", "pip", "uninstall", "-y", "onnxruntime", "onnxruntime-gpu"], 600)
     if cu == "12":
         pip("onnxruntime-gpu>=1.20,<1.27", "nvidia-cudnn-cu12", "nvidia-cuda-runtime-cu12", "nvidia-cublas-cu12", "nvidia-cufft-cu12", "nvidia-curand-cu12", "nvidia-cusolver-cu12", "nvidia-cusparse-cu12", "nvidia-nvjitlink-cu12")
     else:
         pip("onnxruntime-gpu>=1.27")
     rc, prov = sh([sys.executable, "-c", "import onnxruntime as o;print('CUDAExecutionProvider' in o.get_available_providers())"])
-    if "True" not in prov: print("VS_FAIL deps CUDAExecutionProvider missing after install"); sys.exit(0)
-print("VS_OK deps")
+    if "True" not in prov: fail("CUDAExecutionProvider missing after install")
+print("DEPS_OK", flush=True)
+"""
+# --- job control
+def log_text():
+    return open(LOG, errors="replace").read() if os.path.exists(LOG) else ""
+if CFG.get("kill"):
+    for p in pgrep(JOB):
+        try: os.killpg(int(p), 9)          # the job leads its own group: pip and apt die with it
+        except Exception: sh(["kill", "-9", p])
+    print("VS_FAIL deps killed by the launcher"); sys.exit(0)
+if CFG.get("start") and not pgrep(JOB):
+    open(JOB, "w").write(JOB_CODE)
+    subprocess.Popen([sys.executable, "-u", JOB], stdin=subprocess.DEVNULL, stdout=open(LOG, "w"), stderr=subprocess.STDOUT, start_new_session=True)
+    print("deps job started")
+t0 = time.time()
+while time.time() - t0 < CFG.get("poll", 30):
+    if not pgrep(JOB): break
+    time.sleep(2)
+log = log_text()
+lines = [l for l in log.strip().splitlines() if l.strip()]
+if pgrep(JOB):
+    quiet = int(time.time() - os.path.getmtime(LOG)) if os.path.exists(LOG) else 0
+    print("VS_PENDING deps %d %s" % (quiet, lines[-1][:140] if lines else ""))
+elif "DEPS_OK" in lines[-1:]:
+    print("VS_OK deps")
+else:
+    print(log[-800:])
+    why = lines[-1][len("DEPS_FAIL "):] if lines and lines[-1].startswith("DEPS_FAIL ") else "the install job ended without a result"
+    print("VS_FAIL deps " + why[:120])
 '''
 
 REPO_STEP = HEADER + '''

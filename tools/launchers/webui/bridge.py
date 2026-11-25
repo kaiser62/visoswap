@@ -209,7 +209,7 @@ def make_handler(st: BridgeState):
                     return self._send(404, {"detail": "unknown run"})
                 if parts[3] == "kill":
                     if not run.done:
-                        run.proc.kill()
+                        execution.kill_tree(run.proc)
                     return self._send(200, {"ok": True})
                 if parts[3] == "input":
                     line = body.get("line")
