@@ -2,7 +2,9 @@ import { useMemo, useState } from 'react'
 import { buildHierarchy } from '../components/Sidebar'
 import { SchemaControl } from '../components/SchemaControl'
 import { PresetSelector } from '../components/PresetSelector'
+import { QualityCard } from '../components/QualityCard'
 import { isControlEnabled } from '../lib/gates'
+import { DEFAULT_OPEN_SECTIONS, sectionParts, sectionTitle } from '../lib/layout'
 import { useSettings } from '../state/SettingsContext'
 
 export function MobileControlsView() {
@@ -20,9 +22,11 @@ export function MobileControlsView() {
   } = useSettings()
 
   const [searchQuery, setSearchQuery] = useState('')
-  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({
-    'Face Swapper': true,
-  })
+  const [showLocked, setShowLocked] = useState(false)
+  // Same two defaults as the desktop panel; every other section starts closed.
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>(() =>
+    Object.fromEntries(DEFAULT_OPEN_SECTIONS.map((name) => [name, true])),
+  )
   const [justSaved, setJustSaved] = useState(false)
 
   const dirtyCount = Object.keys(dirty).length
@@ -44,16 +48,18 @@ export function MobileControlsView() {
     [schema],
   )
 
-  const { allGroups, groupKeys } = useMemo(() => {
+  const { allGroups, groupKeys, groupTitles } = useMemo(() => {
     const names: string[] = []
     const keysMap: Record<string, string[]> = {}
+    const titlesMap: Record<string, string> = {}
     for (const tier of hierarchy) {
       for (const group of tier.groups) {
         if (!names.includes(group.name)) names.push(group.name)
         keysMap[group.name] = group.keys
+        titlesMap[group.name] = group.title
       }
     }
-    return { allGroups: names, groupKeys: keysMap }
+    return { allGroups: names, groupKeys: keysMap, groupTitles: titlesMap }
   }, [hierarchy])
 
   // Filter groups / keys by search query
@@ -62,7 +68,7 @@ export function MobileControlsView() {
     if (!q || !schema) return allGroups
 
     return allGroups.filter((groupName) => {
-      if (groupName.toLowerCase().includes(q)) return true
+      if (sectionTitle(groupName).toLowerCase().includes(q)) return true
       const keys = groupKeys[groupName] ?? []
       return keys.some((k) => {
         const widget = schema.widgets[k]
@@ -73,6 +79,8 @@ export function MobileControlsView() {
       })
     })
   }, [searchQuery, allGroups, groupKeys, schema])
+
+  const query = searchQuery.trim().toLowerCase()
 
   const toggleGroup = (group: string) => {
     setExpandedGroups((prev) => ({
@@ -145,6 +153,18 @@ export function MobileControlsView() {
         </div>
       </div>
 
+      <QualityCard />
+
+      <label className="flex items-center gap-2 rounded-xl border border-line bg-card px-3 py-2 text-xs text-muted">
+        <input
+          type="checkbox"
+          checked={showLocked}
+          onChange={(e) => setShowLocked(e.target.checked)}
+          className="h-4 w-4 accent-accent"
+        />
+        Show locked settings
+      </label>
+
       {saveError && (
         <p className="rounded-xl bg-bad/10 p-3 text-xs text-bad">{saveError}</p>
       )}
@@ -156,20 +176,28 @@ export function MobileControlsView() {
       <div className="space-y-3">
         {filteredGroups.map((group) => {
           const keys = groupKeys[group] ?? []
-          const isExpanded = expandedGroups[group] ?? (searchQuery.trim().length > 0)
-          const q = searchQuery.trim().toLowerCase()
+          const isExpanded = expandedGroups[group] ?? query.length > 0
+          const groupMatched = sectionTitle(group).toLowerCase().includes(query)
 
-          // Filter keys within group if searching
-          const visibleKeys = q
-            ? keys.filter((k) => {
-                const widget = schema.widgets[k]
-                return (
-                  group.toLowerCase().includes(q) ||
-                  k.toLowerCase().includes(q) ||
-                  (widget?.label && widget.label.toLowerCase().includes(q))
-                )
-              })
-            : keys
+          // Filter keys within group if searching, then hide gated-off rows:
+          // locked settings are noise until asked for, and a search reveals the
+          // ones it matched rather than hiding what the user just looked up.
+          const matchingKeys =
+            query.length > 0
+              ? keys.filter((k) => {
+                  const widget = schema.widgets[k]
+                  return (
+                    groupMatched ||
+                    k.toLowerCase().includes(query) ||
+                    (widget?.label && widget.label.toLowerCase().includes(query))
+                  )
+                })
+              : keys
+          const visibleKeys =
+            showLocked || query.length > 0
+              ? matchingKeys
+              : matchingKeys.filter((k) => !disabledKeys.has(k))
+          const parts = sectionParts(group, visibleKeys)
 
           return (
             <div
@@ -182,7 +210,9 @@ export function MobileControlsView() {
                 className="flex w-full items-center justify-between bg-raised px-4 py-3 text-left active:bg-active"
               >
                 <div className="flex items-center gap-2">
-                  <span className="text-sm font-semibold text-text">{group}</span>
+                  <span className="text-sm font-semibold text-text">
+                    {groupTitles[group] ?? group}
+                  </span>
                   <span className="rounded-full bg-line/80 px-2 py-0.5 text-[10px] font-medium text-muted">
                     {visibleKeys.length}
                   </span>
@@ -206,21 +236,30 @@ export function MobileControlsView() {
 
               {isExpanded && (
                 <div className="divide-y divide-line/40 px-3 py-1">
-                  {visibleKeys.map((k) => {
-                    const entry = schema.widgets[k]
-                    if (!entry) return null
-                    return (
-                      <div key={k} className="py-2">
-                        <SchemaControl
-                          keyName={k}
-                          entry={entry}
-                          value={values[k]}
-                          onChange={(v) => setValue(k, v)}
-                          disabled={disabledKeys.has(k)}
-                        />
-                      </div>
-                    )
-                  })}
+                  {parts.map((part, index) => (
+                    <div key={part.title ?? index}>
+                      {part.title ? (
+                        <div className="pt-2 pb-1 text-[10px] font-semibold uppercase tracking-wide text-muted">
+                          {part.title}
+                        </div>
+                      ) : null}
+                      {part.keys.map((k) => {
+                        const entry = schema.widgets[k]
+                        if (!entry) return null
+                        return (
+                          <div key={k} className="py-2">
+                            <SchemaControl
+                              keyName={k}
+                              entry={entry}
+                              value={values[k]}
+                              onChange={(v) => setValue(k, v)}
+                              disabled={disabledKeys.has(k)}
+                            />
+                          </div>
+                        )
+                      })}
+                    </div>
+                  ))}
                 </div>
               )}
             </div>

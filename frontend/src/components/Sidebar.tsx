@@ -1,9 +1,16 @@
-/** Category sidebar (D-01): tier sections -> logical groups with counts. */
+/** Category sidebar (D-01): tier sections -> logical groups with counts.
+ *
+ * Order and displayed names come from `lib/layout`; `name` stays the schema's
+ * own group string because it is the anchor id every other surface scrolls to.
+ */
 
 import type { SchemaEntry } from '../types'
+import { orderGroups, sectionTitle } from '../lib/layout'
 
 export interface GroupDef {
   name: string
+  /** Displayed name; equal to `name` except for the unnamed group. */
+  title: string
   keys: string[]
 }
 
@@ -12,24 +19,33 @@ export interface TierDef {
   groups: GroupDef[]
 }
 
+const TIER_ORDER: Array<'Global' | 'Project'> = ['Project', 'Global']
+
 export function buildHierarchy(
   widgets: Record<string, SchemaEntry>,
 ): TierDef[] {
-  const tiers: { name: 'Global' | 'Project'; groups: Map<string, string[]> }[] = [
-    { name: 'Global', groups: new Map() },
-    { name: 'Project', groups: new Map() },
-  ]
-  for (const [key, entry] of Object.entries(widgets)) {
-    const tier = entry.tier === 'global' ? tiers[0] : tiers[1]
-    const groupName = entry.group === '' ? 'Other' : entry.group
-    const list = tier.groups.get(groupName)
-    if (list) list.push(key)
-    else tier.groups.set(groupName, [key])
+  const groups: Record<'Global' | 'Project', Map<string, string[]>> = {
+    Global: new Map(),
+    Project: new Map(),
   }
-  return tiers.map((t) => ({
-    name: t.name,
-    groups: [...t.groups.entries()].map(([name, keys]) => ({ name, keys })),
-  }))
+  for (const [key, entry] of Object.entries(widgets)) {
+    const tier = entry.tier === 'global' ? 'Global' : 'Project'
+    const groupName = entry.group === '' ? 'Other' : entry.group
+    const list = groups[tier].get(groupName)
+    if (list) list.push(key)
+    else groups[tier].set(groupName, [key])
+  }
+  return TIER_ORDER.map((tier) => {
+    const names = orderGroups(tier, [...groups[tier].keys()])
+    return {
+      name: tier,
+      groups: names.map((name) => ({
+        name,
+        title: sectionTitle(name),
+        keys: groups[tier].get(name) ?? [],
+      })),
+    }
+  }).filter((tier) => tier.groups.length > 0)
 }
 
 export function Sidebar({
@@ -75,7 +91,7 @@ export function Sidebar({
                           : 'text-muted hover:bg-card'
                       }`}
                     >
-                      <span className="truncate">{group.name}</span>
+                      <span className="truncate">{group.title}</span>
                       <span
                         className={`ml-2 text-xs ${active ? 'text-text/80' : 'text-muted/70'}`}
                       >
