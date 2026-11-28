@@ -151,3 +151,123 @@ def test_the_max_wait_still_applies_to_an_unknown_listing(tmp_path, monkeypatch)
     with pytest.raises(C.LaunchError):
         co.ensure_session(0)                                       # max_wait 0: give up, with the limit's message
     assert not any(c.startswith("new") for c in calls(d))
+
+
+# =========== Part 2: a session another machine started (the `?` row)
+ORPHAN = "[?] gpu-l4-other | Hardware: L4 | Shape: Standard | Variant: GPU\n"
+ORPHAN_TWO = ORPHAN + "[?] gpu-t4-other | Hardware: T4 | Shape: Standard | Variant: GPU\n"
+
+
+@pytest.mark.parametrize("sessions,wanted,action", [
+    ([], "t4", "create"),
+    ([{"name": "t4", "id": "e1", "hardware": "T4"}], "t4", "reuse"),               # the wanted name wins
+    ([{"name": "t4", "id": "e1", "hardware": "T4"}], "other", "reuse"),            # adopt the only one
+    ([{"name": "?", "id": "e1", "hardware": "L4"}], "t4", "orphan"),               # only session, but a `?`
+    ([{"name": "?", "id": "e1", "hardware": "L4"}], "?", "orphan"),                # `?` is never a session name
+    ([{"name": "?", "id": "e1", "hardware": "L4"}, {"name": "?", "id": "e2", "hardware": "T4"}], "t4", "orphan"),
+    ([{"name": "?", "id": "e1", "hardware": "L4"}, {"name": "t4", "id": "e2", "hardware": "T4"}], "zzz", "abort"),
+    ([{"name": "a", "id": "e1", "hardware": "L4"}, {"name": "b", "id": "e2", "hardware": "T4"}], "zzz", "abort"),
+])
+def test_choose_session_cases(sessions, wanted, action):
+    assert CL.choose_session(sessions, wanted)["action"] == action
+
+
+def test_choose_session_reports_hardware_and_endpoint():
+    d = CL.choose_session(CL.parse_sessions(ORPHAN), "t4")
+    assert d["action"] == "orphan" and d["hardware"] == "L4" and d["endpoint"] == "gpu-l4-other"
+    assert d["session"] is None
+
+
+def _orphan_calls(d):
+    """Nothing that would touch the session may have run: no exec, new, upload or stop."""
+    return [c for c in calls(d) if c.startswith(("exec", "new", "upload", "stop"))]
+
+
+def test_launch_on_an_orphan_refuses_and_touches_nothing(tmp_path, monkeypatch):
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ORPHAN)
+    monkeypatch.setenv("VISOSWAP_HOME", str(tmp_path / "home"))
+    args = CL.build_parser().parse_args(ARGS)
+    with pytest.raises(C.LaunchError) as e:
+        CL.launch(args, {"VISOSWAP_HOSTNAME": "h.example.org", "CF_TUNNEL_TOKEN": "tok"}, co.rep, co.run, co,
+                  home=tmp_path / "home")
+    msg = str(e.value)
+    assert "cannot control it" in msg and "another machine" in msg
+    assert "Manage sessions" in e.value.next_action
+    assert _orphan_calls(d) == []
+
+
+def test_restart_on_an_orphan_refuses(tmp_path, monkeypatch):
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ORPHAN)
+    with pytest.raises(C.LaunchError, match="cannot control it"):
+        CL.restart(CL.build_parser().parse_args([]), {}, co.rep, co.run, co)
+    assert _orphan_calls(d) == []
+
+
+def test_logs_on_an_orphan_refuses(tmp_path, monkeypatch):
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ORPHAN)
+    with pytest.raises(C.LaunchError, match="cannot control it"):
+        CL.logs(CL.build_parser().parse_args([]), co)
+    assert _orphan_calls(d) == []
+
+
+def test_ensure_session_refuses_an_orphan_instead_of_assigning(tmp_path, monkeypatch):
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ORPHAN)
+    with pytest.raises(C.LaunchError, match="cannot control it"):
+        co.ensure_session(60)
+    assert _orphan_calls(d) == []
+
+
+def test_an_orphan_appearing_after_new_is_not_an_assignment(tmp_path, monkeypatch):
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ORPHAN)
+    # first listing (before the loop), the loop's own look, then the look after `new`: an orphan appeared.
+    seq = [[], [], [{"name": "?", "id": "e1", "hardware": "L4"}]]
+
+    def sessions():
+        return seq.pop(0) if seq else [{"name": "?", "id": "e1", "hardware": "L4"}]
+    co.sessions = sessions
+    with pytest.raises(C.LaunchError, match="cannot control it"):
+        co.ensure_session(300)
+    assert sum(1 for c in calls(d) if c.startswith("new")) == 1     # one request, then it stopped
+
+
+@pytest.mark.parametrize("healthy,state", [(True, "RUNNING"), (False, "SESSION_ONLY")])
+def test_status_on_an_orphan_uses_the_public_url_only(tmp_path, monkeypatch, healthy, state):
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ORPHAN)
+    co.health = lambda u: healthy
+    res = CL.status(CL.build_parser().parse_args(["--status"]),
+                    {"VISOSWAP_HOSTNAME": "h.example.org"}, co.rep, co.run, co)
+    assert res["state"] == state and res["healthy"] is healthy
+    assert res["orphan"] is True and res["session"] is None
+    assert "another machine" in res["summary"]
+    assert res["url"] == "https://h.example.org"
+    assert _orphan_calls(d) == []                                   # no exec
+
+
+def test_down_on_an_orphan_fails_and_says_it_still_bills(tmp_path, monkeypatch):
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ORPHAN)
+    res = CL.down(CL.build_parser().parse_args(["--down"] + ARGS), {}, co.rep, co.run, co)
+    assert res["ok"] is False
+    assert "still billing" in res["summary"] and "Manage sessions" in res["next"]
+    assert "not stopped" in res["summary"].lower()          # never reported as stopped
+    assert _orphan_calls(d) == []
+
+
+def test_check_warns_about_an_orphan_without_blocking(tmp_path, monkeypatch):
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ORPHAN)
+    res = CL.check(CL.build_parser().parse_args(["--check"]), {}, co.rep, co.run, co)
+    warn = [c for c in res["checks"] if c["id"] == "colab.session"]
+    assert warn and warn[0]["state"] == "warning" and warn[0]["blocking"] is False
+    assert _orphan_calls(d) == []
+
+
+def test_the_dashboard_card_shows_the_orphan_as_a_warning(tmp_path, monkeypatch):
+    """The card must not offer a Stop it cannot honour silently: the summary says who can."""
+    sys.path.insert(0, str(L / "webui"))
+    import dashboard as D
+    res = {"ok": True, "state": "SESSION_ONLY", "healthy": False, "url": "https://h.example.org",
+           "orphan": True, "session": None, "gpu": "L4",
+           "summary": "a Colab L4 session is running, controlled from another machine; this machine cannot reach into it"}
+    card = D.compose_target("colab", res, None, {}, None, 0.0)
+    assert card["state"] == "stranded"                       # never "down": it bills
+    assert card["orphan"] is True
+    assert any("another machine" in w for w in card["warnings"])

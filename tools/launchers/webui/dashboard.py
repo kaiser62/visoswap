@@ -242,7 +242,11 @@ def compose_target(target: str, status: Optional[dict], health: Optional[dict], 
             out["process_mode"] = process_mode(status.get("settings"))
         if live and status.get("uptime_s") is not None:
             out["uptime_s"], out["uptime_source"] = int(status["uptime_s"]), "backend process age"
-        if raw == "SESSION_ONLY" and not busy_action:
+        if status.get("orphan") and not busy_action:
+            # Started on another machine: this dashboard can see it but cannot drive it, so it is never Stop-able.
+            out["warnings"].append(status.get("summary") or "a Colab session is running but is controlled from another machine")
+            out["orphan"] = True
+        elif raw == "SESSION_ONLY" and not busy_action:
             out["warnings"].append("A Colab GPU session exists but the backend is not running: it still uses compute units. Retry setup (Start) to finish it, or release the GPU (Stop) to end the billing.")
     else:
         out["gpu"] = "T4 x2 (requested)" if raw in ("RUNNING", "QUEUED") else None

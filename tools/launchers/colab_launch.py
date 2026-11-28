@@ -83,17 +83,37 @@ def listing_valid(rc: int, out: str) -> bool:
 class SessionListingError(LaunchError):
     """`colab sessions` could not be read. The list is *unknown* — not empty."""
 
+ORPHAN_NAME = "?"          # the CLI's marker for a session it has no local record for: it cannot exec/stop it
+
+def is_orphan(session: Dict[str, str]) -> bool:
+    return session.get("name") == ORPHAN_NAME
+
 def choose_session(sessions: List[Dict[str, str]], wanted: str) -> Dict[str, str]:
-    """Returns {'action': 'reuse'|'create'|'abort', 'session': name, 'why': ...}. Never 'create' when one exists."""
+    """Returns {'action': 'reuse'|'create'|'orphan'|'abort', 'session': name, 'why': ...}. Never 'create' when one
+    exists, and never returns '?' as a session name: such a session belongs to another machine."""
     for s in sessions:
-        if s["name"] == wanted:
+        if s["name"] == wanted and not is_orphan(s):     # '?' is the CLI's marker, never a usable name
             return {"action": "reuse", "session": wanted}
-    if len(sessions) == 1:
+    if len(sessions) == 1 and not is_orphan(sessions[0]):
         return {"action": "reuse", "session": sessions[0]["name"], "why": f"adopting the only existing session '{sessions[0]['name']}'"}
     if not sessions:
         return {"action": "create", "session": wanted}
+    if all(is_orphan(s) for s in sessions):
+        # the GPU runs, but no CLI on this machine can reach into it: never adopt, never ask for another one
+        return {"action": "orphan", "session": None, "sessions": sessions,
+                "hardware": sessions[0].get("hardware") or "",
+                "endpoint": sessions[0].get("id") or "",
+                "why": f"a Colab {sessions[0].get('hardware') or 'GPU'} session is running but this machine has no record of it"}
     return {"action": "abort", "session": wanted,
             "why": f"{len(sessions)} sessions exist and none is named '{wanted}'"}
+
+def orphan_error(d: Dict[str, str]) -> LaunchError:
+    """The one message for a session another machine started: it bills, and nothing here can drive it."""
+    hw = d.get("hardware") or "GPU"
+    return LaunchError(
+        f"a Colab {hw} GPU is running, but this machine cannot control it (it was started on another machine, or this "
+        "machine lost its record)",
+        "use the machine that started it, or end it in Colab in the browser (Runtime > Manage sessions), then launch again")
 
 
 def plan_steps(probe: dict, public_healthy: bool, restart: bool, ref_given: bool, setup_only: bool) -> List[str]:
@@ -179,6 +199,9 @@ class Colab:
     def ensure_session(self, max_wait: int) -> str:
         sess = self.sessions()
         d = choose_session(sess, self.session)
+        if d["action"] == "orphan":
+            # Not "a GPU is assigned": nothing here can use it, and asking for another would be a second one.
+            raise orphan_error(d)
         if d["action"] == "abort":
             raise LaunchError(d["why"], "set COLAB_SESSION in ~/.visoswap/colab.env to the session to use; the launcher never creates a second one")
         if d["action"] == "reuse":
@@ -207,6 +230,8 @@ class Colab:
             if d is None:
                 self._wait_on_unknown_listing(n, t0, max_wait)
                 continue
+            if d["action"] == "orphan":
+                raise orphan_error(d)
             if d["action"] != "create":
                 self.rep.log(f"session available after {n - 1} attempt(s)")
                 return self.session
@@ -223,6 +248,8 @@ class Colab:
                 # a permanent refusal for this account/GPU, not a capacity blip: retrying for 30 minutes cannot help
                 raise LaunchError(f"Colab refused a {self.gpu} for this account: " + (why.group(0)[:160] if why else "quota or entitlement"),
                                   "try --gpu T4 (free tier) or check your compute units / Colab plan")
+            if d["action"] == "orphan":
+                raise orphan_error(d)
             if d["action"] != "create":
                 self.rep.log(f"attempt {n}: {self.gpu} assigned")
                 return self.session
@@ -489,7 +516,14 @@ def check(args, cfg, rep, run, co: Colab) -> dict:
     vm = None
     if all(c.good for c in checks if c.id in ("colab.cli", "colab.login")) and any(c.id == "colab.login" for c in checks):
         d = choose_session(co.sessions(), co.session)
-        if d["action"] == "reuse":
+        if d["action"] == "orphan":
+            hw = d.get("hardware") or "GPU"
+            checks.append(P.Check("colab.session", "Colab session", "warning",
+                                  f"a {hw} session runs, started on another machine: this machine cannot control it "
+                                  "(launch will refuse until it is ended in Colab > Manage sessions)",
+                                  fix="end it in Colab in the browser (Runtime > Manage sessions) or use the machine that started it",
+                                  blocking=False))
+        elif d["action"] == "reuse":
             co.session = d["session"]
             probe = co.probe()
             vm = bool(probe.get("token_file"))
@@ -659,9 +693,22 @@ def finish(args, url, rep) -> dict:
     return {"ok": True, "state": "RUNNING", "healthy": True, "url": url, "mobile_url": url + "/mobile"}
 
 
+def orphan_status(cfg, d: Dict[str, str], co: Colab) -> dict:
+    """A session another machine started: no exec, just the public URL this machine knows."""
+    url = public_url(cfg)
+    healthy = bool(url and co.health(url))
+    hw = d.get("hardware") or "GPU"
+    return {"ok": True, "state": "RUNNING" if healthy else "SESSION_ONLY", "healthy": healthy, "url": url,
+            "orphan": True, "session": None, "gpu": hw, "endpoint": d.get("endpoint") or None,
+            "configured": bool(url), "settings": {},
+            "summary": f"a Colab {hw} session is running, controlled from another machine; this machine cannot reach into "
+                       f"it. The public URL is {'healthy' if healthy else 'not answering'}"}
+
 def status(args, cfg, rep, run, co: Colab) -> dict:
     sess = co.sessions()
     d = choose_session(sess, co.session)
+    if d["action"] == "orphan":
+        return orphan_status(cfg, d, co)
     if d["action"] != "reuse":
         return {"ok": True, "state": "NO_SESSION", "healthy": False, "url": public_url(cfg), "configured": bool(public_url(cfg)),
                 "summary": "no Colab session; launch to create one"}
@@ -690,6 +737,8 @@ def status(args, cfg, rep, run, co: Colab) -> dict:
 
 def restart(args, cfg, rep, run, co: Colab) -> dict:
     d = choose_session(co.sessions(), co.session)
+    if d["action"] == "orphan":
+        raise orphan_error(d)
     if d["action"] != "reuse":
         raise LaunchError("no Colab session to restart processes in", "run the launcher without --restart to create one")
     co.session = d["session"]
@@ -713,6 +762,13 @@ def restart(args, cfg, rep, run, co: Colab) -> dict:
 
 def down(args, cfg, rep, run, co: Colab) -> dict:
     d = choose_session(co.sessions(), co.session)
+    if d["action"] == "orphan":
+        # Never reported as stopped: this machine cannot stop it, and the GPU keeps billing.
+        err = orphan_error(d)
+        return {"ok": False, "state": "SESSION_ONLY", "healthy": False, "url": public_url(cfg), "orphan": True,
+                "session": None, "gpu": d.get("hardware") or None,
+                "error": str(err), "next": err.next_action,
+                "summary": f"the Colab {d.get('hardware') or 'GPU'} session was NOT stopped and its GPU is still billing"}
     if d["action"] != "reuse":
         return {"ok": True, "state": "NO_SESSION", "summary": "no session to stop"}
     co.session = d["session"]
@@ -726,6 +782,8 @@ def down(args, cfg, rep, run, co: Colab) -> dict:
 
 def logs(args, co: Colab) -> dict:
     d = choose_session(co.sessions(), co.session)
+    if d["action"] == "orphan":
+        raise orphan_error(d)
     if d["action"] != "reuse":
         raise LaunchError("no Colab session", "launch first")
     co.session = d["session"]
