@@ -9,7 +9,7 @@ import pytest
 
 L = Path(__file__).resolve().parents[2] / "tools" / "launchers"
 sys.path.insert(0, str(L))
-import vs_common as C, colab_launch as CL  # noqa: E402
+import vs_common as C, colab_launch as CL, vs_remote  # noqa: E402
 
 FAKES = Path(__file__).parent / "fakes"
 ROW = "[t4] gpu-t4-fake | Hardware: T4 | Shape: Standard | Variant: GPU\n"
@@ -319,3 +319,155 @@ def test_a_dry_run_stop_does_not_confirm_anything(tmp_path, monkeypatch):
     res = CL.down(args, {}, co.rep, co.run, co)
     assert res["state"] == "dry-run"
     assert not any(c.startswith("stop") for c in calls(d))
+
+
+# =========== Part 4: the tunnel
+def _render_start(**cfg):
+    base = dict(repo_dir="/r", token_file="/t", ref="m", repo_url="u", subset="default", restart=False,
+                restart_tunnel=False, profile=None, concurrency=None, wait=1, which=["uvicorn"], lines=5)
+    base.update(cfg)
+    return vs_remote.render(vs_remote.START, **base)
+
+
+def test_start_compiles_and_carries_the_tunnel_rules():
+    src = _render_start()
+    compile(src, "START", "exec")
+    assert "VS_FAIL start cloudflared download failed" in src
+    assert "VS_FAIL start tunnel did not connect" in src
+    assert "__TUNNEL__" not in src and "__MERGE__" not in src
+
+
+# ---- download
+def test_a_failed_download_fails_the_step_and_leaves_nothing_in_place():
+    placed = []
+    ok, why = vs_remote.install_cloudflared(lambda tmp: (22, "curl: (22) 404"), lambda t, d: placed.append(d) or True,
+                                            lambda: True, "/tmp/dl", "/usr/local/bin/cloudflared", 3, lambda s: None)
+    assert ok is False and "404" in why
+    assert placed == []                                   # never moved into place
+    assert vs_remote.install_cloudflared.__defaults__[0] == 3
+
+
+def test_a_download_that_does_not_run_is_not_success():
+    ok, why = vs_remote.install_cloudflared(lambda tmp: (0, ""), lambda t, d: True, lambda: False,
+                                            "/tmp/dl", "/dest", 2, lambda s: None)
+    assert ok is False and "version" in why
+
+
+def test_a_download_that_works_is_moved_into_place():
+    order = []
+    ok, _ = vs_remote.install_cloudflared(lambda tmp: (0, ""), lambda t, d: order.append(("move", t, d)) or True,
+                                          lambda: True, "/tmp/dl", "/dest", 3, lambda s: None)
+    assert ok is True and order == [("move", "/tmp/dl", "/dest")]
+
+
+def test_a_download_retries_then_succeeds():
+    calls = []
+
+    def dl(tmp):
+        calls.append(tmp)
+        return (7, "connection reset") if len(calls) < 3 else (0, "")
+    ok, _ = vs_remote.install_cloudflared(dl, lambda t, d: True, lambda: True, "/tmp/dl", "/dest", 3, lambda s: None)
+    assert ok is True and len(calls) == 3
+
+
+# ---- readiness
+@pytest.mark.parametrize("log,named,ready", [
+    ("INF Registered tunnel connection connIndex=0", True, True),
+    ("INF Starting tunnel", True, False),                     # alive but never connected
+    ("INF Requesting new quick Tunnel on trycloudflare.com...\nINF | https://abc-def.trycloudflare.com |", False, True),
+    ("INF Requesting new quick Tunnel", False, False),
+    ("", True, False),
+])
+def test_tunnel_ready(log, named, ready):
+    assert vs_remote.tunnel_ready(log, named) is ready
+
+
+def test_the_failure_tail_is_five_redacted_lines():
+    tok = "eyJhIjoiZmFrZWFjY291bnQiLCJ0IjoiZmFrZXR1bm5lbCJ9extra"
+    log = "\n".join(f"line {i}" for i in range(9)) + f"\nerror: token {tok} rejected\nERR Failed to connect\n"
+    tail = vs_remote.tunnel_tail(log)
+    assert len(tail) == 5
+    assert not any(tok in l for l in tail)
+    assert "<redacted>" in "".join(tail)                       # the token-like run is gone
+
+
+def test_the_rendered_start_only_restarts_the_tunnel_when_asked():
+    """restart_tunnel=True with restart=False kills cloudflared only: uvicorn and the engine workers survive."""
+    src = _render_start(restart=False, restart_tunnel=True)
+    block = src[src.index("if restart_tunnel and not restart:"):src.index("if restart:")]
+    code = [l for l in block.splitlines() if not l.strip().startswith("#")]   # comments may mention uvicorn
+    assert 'pgrep("cloudflared tunnel")' in block
+    assert not any("uvicorn" in l or "engine-worker" in l for l in code)
+    plain = _render_start()
+    assert "restart_tunnel and not restart" in plain          # the branch exists but CFG decides
+
+
+# ---- the launcher side: exactly one tunnel-only restart
+def test_an_unhealthy_public_url_restarts_only_the_tunnel_once(tmp_path, monkeypatch):
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ROW, FAKE_UVICORN="1")
+    monkeypatch.setenv("VISOSWAP_HOME", str(tmp_path / "home"))
+    calls_seen = {"n": 0}
+    co.health = lambda u: calls_seen.__setitem__("n", calls_seen["n"] + 1) or calls_seen["n"] > 20
+    monkeypatch.setattr(co, "probe", lambda attempts=3: {"gpu": "Tesla T4", "health": True, "tunnel": True,
+                                                         "token_file": True, "repo": True, "sha": "abc", "models": 7})
+    started = []
+    monkeypatch.setattr(co, "step", lambda name, script, timeout, **cfg: started.append(cfg) or "VS_OK start")
+    args = CL.build_parser().parse_args(ARGS)
+    res = CL.launch(args, {"VISOSWAP_HOSTNAME": "h.example.org", "CF_TUNNEL_TOKEN": "tok"}, co.rep, co.run, co,
+                    home=tmp_path / "home")
+    assert res["ok"] is True
+    restarts = [c for c in started if c.get("restart_tunnel")]
+    assert len(restarts) == 1                                  # exactly one
+    assert restarts[0]["restart"] is False                     # and never a full restart
+    assert "concurrency" not in restarts[0] and "api_key_file" not in restarts[0]   # settings and key untouched
+
+
+def test_a_quick_tunnel_is_never_restarted_this_way(tmp_path, monkeypatch):
+    """A quick tunnel's URL is unknown until it starts, so the tunnel-only path must not be used for it."""
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ROW)
+    monkeypatch.setenv("VISOSWAP_HOME", str(tmp_path / "home"))
+    co.health = lambda u: False
+    monkeypatch.setattr(co, "probe", lambda attempts=3: {"gpu": "Tesla T4", "health": False, "tunnel": False,
+                                                         "token_file": False, "repo": True, "sha": "abc", "models": 7})
+    started = []
+    monkeypatch.setattr(co, "step", lambda name, script, timeout, **cfg:
+                        started.append(cfg) or "VS_QUICK_URL https://x.trycloudflare.com")
+    args = CL.build_parser().parse_args(ARGS + ["--tunnel", "quick"])
+    with pytest.raises(C.LaunchError, match="not reachable through the tunnel"):
+        CL.launch(args, {"TUNNEL_MODE": "quick"}, co.rep, co.run, co, home=tmp_path / "home")
+    assert not any(c.get("restart_tunnel") for c in started)
+
+
+def test_the_tunnel_is_ready_on_the_first_try():
+    started, stopped, printed = [], [], []
+    ok = vs_remote.bring_up_tunnel(lambda: started.append(1), lambda: stopped.append(1), lambda: True,
+                                   tail=lambda: ["x"], log=printed.append, sleep=lambda s: None,
+                                   clock=lambda: 0.0)
+    assert ok is True and len(started) == 1 and stopped == [] and printed == []
+
+
+def test_a_tunnel_that_never_connected_is_restarted_once():
+    started, stopped = [], []
+    state = {"up": False}
+
+    def ready():
+        if len(started) >= 2:                       # the second start connects
+            state["up"] = True
+        return state["up"]
+    t = {"now": 0.0}
+    ok = vs_remote.bring_up_tunnel(lambda: started.append(1), lambda: stopped.append(1), ready,
+                                   tail=lambda: ["tail"], log=lambda m: None,
+                                   sleep=lambda s: t.__setitem__("now", t["now"] + s),
+                                   clock=lambda: t["now"])
+    assert ok is True and len(started) == 2 and len(stopped) == 1     # exactly one restart
+
+
+def test_a_tunnel_that_never_connects_gives_up_with_the_tail():
+    printed, t = [], {"now": 0.0}
+    ok = vs_remote.bring_up_tunnel(lambda: None, lambda: None, lambda: False,
+                                   tail=lambda: ["line a", "line b"], log=printed.append,
+                                   sleep=lambda s: t.__setitem__("now", t["now"] + s),
+                                   clock=lambda: t["now"])
+    assert ok is False
+    assert printed[-2:] == ["line a", "line b"]                      # the redacted tail, then the caller fails
+    assert any("did not connect" in m for m in printed)

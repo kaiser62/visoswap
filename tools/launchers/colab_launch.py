@@ -271,7 +271,7 @@ class Colab:
 
     def remote(self, name: str, script: str, timeout: int, **cfg) -> str:
         base = dict(repo_dir=REMOTE_REPO, token_file=REMOTE_TOKEN, api_key_file=REMOTE_API_KEY, ref=self.ref, repo_url=REPO_URL, subset="default",
-                    restart=False, profile=None, concurrency=None, wait=240, which=["uvicorn", "tunnel"], lines=60)
+                    restart=False, restart_tunnel=False, profile=None, concurrency=None, wait=240, which=["uvicorn", "tunnel"], lines=60)
         base.update(cfg)
         d = Path(tempfile.mkdtemp(prefix="visoswap-colab-"))
         f = d / f"{name}.py"
@@ -658,10 +658,17 @@ def launch(args, cfg, rep, run, co: Colab, fetch=vs_cf.default_fetch, home=None)
     steps = plan_steps(probe, healthy, args.restart, bool(args.ref) or knobs, args.setup)
     rep.step("plan: " + (", ".join(steps) if steps else "nothing to do (already healthy)"))
     if not steps:
-        if not healthy and url and not wait_until(lambda: co.health(url), 180, 10, co.sleep, co.clock,
-                                                  lambda w: rep.log(f"[{w:4d}s] backend is up on the VM; waiting for {url}")):
-            raise LaunchError("backend and tunnel run on the VM but the public URL is not healthy",
-                              "check --logs tunnel; use --restart to restart both processes")
+        if not healthy and url:
+            wait_note = lambda w: rep.log(f"[{w:4d}s] backend is up on the VM; waiting for {url}")
+            if not wait_until(lambda: co.health(url), TUNNEL_FIRST_WAIT_S, 10, co.sleep, co.clock, wait_note):
+                # Both processes are up but the public URL is dead: the tunnel is the broken half, so restart only it.
+                # A quick tunnel's URL is unknown until it starts, so it is never handled this way.
+                if not quick and probe.get("health") and probe.get("tunnel"):
+                    restart_tunnel_only(co, rep, cfg)
+                    if wait_until(lambda: co.health(url), TUNNEL_RETRY_WAIT_S, 10, co.sleep, co.clock, wait_note):
+                        return finish(args, url, rep)
+                raise LaunchError("backend and tunnel run on the VM but the public URL is not healthy",
+                                  "check --logs tunnel; use --restart to restart both processes")
         return finish(args, url, rep)
     if "deps" in steps:
         co.deps()
@@ -687,6 +694,18 @@ def launch(args, cfg, rep, run, co: Colab, fetch=vs_cf.default_fetch, home=None)
     check_auth(url, extra, rep)
     return finish(args, url, rep)
 
+
+TUNNEL_FIRST_WAIT_S = 60
+TUNNEL_RETRY_WAIT_S = 180
+
+def restart_tunnel_only(co: Colab, rep, cfg) -> None:
+    """Restart cloudflared and nothing else: uvicorn, its settings and its API key stay as they are. One attempt."""
+    rep.step("the public URL is not healthy: restarting only the tunnel")
+    try:
+        co.step("start", vs_remote.START, 600, restart=False, restart_tunnel=True)
+    except LaunchError as exc:
+        # The tunnel restart failing is not fatal by itself: the caller's own health check decides.
+        rep.log(f"tunnel-only restart did not report success: {exc}")
 
 def finish(args, url, rep) -> dict:
     save_url("colab", url, rep, args.dry_run, not (args.no_clipboard or args.json))

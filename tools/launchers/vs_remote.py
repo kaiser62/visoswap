@@ -4,8 +4,11 @@ exit status is not reliable). No script ever prints the tunnel token. Config is 
 (no secrets: the token travels as a 600 file via `colab upload`)."""
 from __future__ import annotations
 
+from typing import List
+
 import inspect
 import json
+import re
 
 HEADER = '''
 import json, os, shutil, subprocess, sys, time, glob, importlib.util, urllib.request
@@ -175,9 +178,29 @@ else: print(log[-500:]); print("VS_FAIL models bootstrap incomplete")
 
 START = HEADER + '''
 import shutil
-restart = CFG["restart"]; tok = CFG["token_file"]
+restart = CFG["restart"]; tok = CFG["token_file"]; restart_tunnel = CFG.get("restart_tunnel")
+__TUNNEL__
+CLOUDFLARED_URL = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64"
+def _read_log():
+    try:
+        return open("/content/tunnel.log", errors="replace").read()
+    except Exception:
+        return ""
+def _download(tmp):
+    return sh("curl -fsSL " + CLOUDFLARED_URL + " -o " + tmp, timeout=300)
+def _install(tmp, dest):
+    try:
+        os.chmod(tmp, 0o755); shutil.move(tmp, dest); return True
+    except Exception:
+        return False
+def _version_ok():
+    rc, _ = sh(["cloudflared", "--version"]); return rc == 0
 if not shutil.which("cloudflared"):
-    sh("curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /usr/local/bin/cloudflared && chmod +x /usr/local/bin/cloudflared", timeout=300)
+    # a failed download used to leave nothing behind and the next Popen crashed with only "no completion marker"
+    _ok, _why = install_cloudflared(_download, _install, _version_ok, "/tmp/cloudflared.dl", "/usr/local/bin/cloudflared", 3, time.sleep)
+    if not _ok:
+        print("cloudflared: " + (_why or "download failed"))
+        print("VS_FAIL start cloudflared download failed"); sys.exit(0)
 # --- settings: explicit override > running process env > state file from the last launch > defaults.
 # Read BEFORE anything is killed. Only whitelisted, non-secret keys are ever read or printed.
 KEYS = ["GENERATION_CONCURRENCY", "VISOSWAP_PROFILE", "VISOSWAP_PROCESS_WORKERS", "MODELS_SUBSET", "MODELS_VERIFY_MODE"]
@@ -203,6 +226,15 @@ try: json.dump(settings, open(STATE, "w"))
 except Exception: pass
 if src == "defaults" and (restart or not pgrep("uvicorn backend.main")):
     print("VS_NOTE no earlier settings found (uvicorn is not running and there is no state file): using the defaults, i.e. the backend's own worker policy and profiling off")
+if restart_tunnel and not restart:
+    # Only the tunnel: uvicorn, its settings, its API key and the engine workers must survive untouched.
+    _old = pgrep("cloudflared tunnel")
+    for p in _old: sh(["kill", p])
+    _t = time.time()
+    while time.time() - _t < 20 and any(os.path.exists("/proc/" + p) for p in _old): time.sleep(1)
+    for p in _old:
+        if os.path.exists("/proc/" + p): sh(["kill", "-9", p])
+    time.sleep(1)
 if restart:
     # the engine's worker processes outlive uvicorn and keep the GPU busy: stop them too
     old = pgrep("uvicorn backend.main") + pgrep("cloudflared tunnel") + pgrep("engine-worker") + pgrep("multiprocessing.spawn")
@@ -234,7 +266,7 @@ if not pgrep("uvicorn backend.main"):
     subprocess.Popen([sys.executable, "-m", "uvicorn", "backend.main:app", "--host", "127.0.0.1", "--port", "8000"], cwd=REPO, env=env,
                      stdout=open("/content/uvicorn.log", "w"), stderr=subprocess.STDOUT, start_new_session=True)
     print("uvicorn started")
-if not pgrep("cloudflared tunnel"):
+def start_tunnel():
     if os.path.isfile(tok):
         os.chmod(tok, 0o600)
         cmd = ["cloudflared", "tunnel", "--no-autoupdate", "--protocol", "http2", "run", "--token-file", tok, "--url", "http://127.0.0.1:8000"]   # token stays out of argv
@@ -242,18 +274,38 @@ if not pgrep("cloudflared tunnel"):
         cmd = ["cloudflared", "tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:8000"]
     subprocess.Popen(cmd, stdout=open("/content/tunnel.log", "w"), stderr=subprocess.STDOUT, start_new_session=True)
     print("tunnel started (named)" if os.path.isfile(tok) else "tunnel started (quick)")
+
+def tunnel_up():
+    """Ready = the process is alive AND its log says it connected. A process alone is not a tunnel."""
+    if not pgrep("cloudflared tunnel"):
+        return False
+    log = _read_log()
+    if not tunnel_ready(log, _named):
+        return False
+    m = re.search(r"https://[a-zA-Z0-9-]+\\.trycloudflare\\.com", log)
+    if m and not _named: print("VS_QUICK_URL " + m.group(0))
+    return True
+
+def stop_tunnel():
+    old = pgrep("cloudflared tunnel")
+    for p in old: sh(["kill", p])
+    t_kill = time.time()
+    while time.time() - t_kill < 15 and any(os.path.exists("/proc/" + p) for p in old): time.sleep(1)
+    for p in old:
+        if os.path.exists("/proc/" + p): sh(["kill", "-9", p])
+    time.sleep(1)
+
+if not pgrep("cloudflared tunnel"):
+    start_tunnel()
 t0 = time.time()
 while time.time() - t0 < CFG["wait"]:
     if local_health(): break
     time.sleep(5)
 if not local_health(): print("VS_FAIL start uvicorn not healthy; tail /content/uvicorn.log"); sys.exit(0)
-import re
-for _ in range(60):
-    log = open("/content/tunnel.log").read() if os.path.exists("/content/tunnel.log") else ""
-    m = re.search(r"https://[a-zA-Z0-9-]+\\.trycloudflare\\.com", log)
-    if m and not os.path.isfile(tok): print("VS_QUICK_URL " + m.group(0))
-    if m or "Registered tunnel connection" in log: break
-    time.sleep(2)
+_named = os.path.isfile(tok)
+# one retry at most, and only the tunnel: uvicorn and the engine workers are fine by now
+if not bring_up_tunnel(start_tunnel, stop_tunnel, tunnel_up, 2, 120, lambda: tunnel_tail(_read_log())):
+    print("VS_FAIL start tunnel did not connect"); sys.exit(0)
 print("VS_OK start")
 '''
 
@@ -282,7 +334,66 @@ def merge_settings(prev, src, CFG):
     return settings
 
 
+CLOUDFLARED_URL = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64"
+TOKEN_RUN = re.compile(r"[A-Za-z0-9_\-+/=]{30,}")
+
+def redact_token_runs(line: str) -> str:
+    """A run of 30+ token-like characters becomes <redacted>. Used on log lines before they are printed."""
+    return TOKEN_RUN.sub("<redacted>", line)
+
+def tunnel_ready(log: str, named: bool) -> bool:
+    """Ready = the tunnel actually connected. A live process alone is not a tunnel (it may retry forever)."""
+    if named:
+        return "Registered tunnel connection" in log
+    return re.search(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com", log) is not None
+
+def tunnel_tail(log: str, lines: int = 5) -> List[str]:
+    """The last few log lines, with token-like runs removed. Never the token, never the token file."""
+    rows = [l for l in log.splitlines() if l.strip()]
+    return [redact_token_runs(l)[:300] for l in rows[-lines:]]
+
+def bring_up_tunnel(start, stop, ready, attempts: int = 2, seconds: float = 120, tail=None, log=print,
+                    sleep=None, clock=None):
+    """Start the tunnel and wait until it really connected. One restart (tunnel only), then the redacted tail.
+    -> True when it connected. `ready` decides, so 'the process is alive' can never pass for a tunnel."""
+    import time as _time
+    sleep = sleep or _time.sleep
+    clock = clock or _time.time
+    for i in range(attempts):
+        start()
+        t_end = clock() + seconds
+        while clock() < t_end:
+            if ready():
+                return True
+            sleep(2)
+        if i < attempts - 1:
+            log("tunnel did not connect within %ds; restarting cloudflared once" % seconds)
+            stop()
+    if tail:
+        for line in tail():
+            log(line)
+    return False
+
+def install_cloudflared(download, install, version_ok, tmp: str, dest: str, tries: int = 3, sleep=None):
+    """Download to a temporary file, retry, move into place only on success, then check --version.
+    -> (ok, short last reason). A half-written file never lands in place."""
+    last = ""
+    for i in range(tries):
+        if i and sleep:
+            sleep(5)
+        rc, out = download(tmp)
+        if rc == 0 and install(tmp, dest):
+            if version_ok():
+                return True, ""
+            last = "cloudflared --version failed"
+            continue
+        last = ((out.strip().splitlines() or [""])[-1] or "exit %s" % rc)[:160]
+    return False, last
+
 def render(script: str, **cfg) -> str:
     if "__MERGE__" in script:
         script = script.replace("__MERGE__", inspect.getsource(merge_settings))
+    if "__TUNNEL__" in script:
+        script = script.replace("__TUNNEL__", "\n".join(
+            inspect.getsource(f) for f in (redact_token_runs, tunnel_ready, tunnel_tail, bring_up_tunnel, install_cloudflared)))
     return script.replace("__CFG__", json.dumps(cfg))
