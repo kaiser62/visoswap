@@ -6,7 +6,22 @@ args = sys.argv[1:]
 open(os.path.join(d, "calls.log"), "a").write(" ".join(args) + "\n")
 sf = os.path.join(d, "sessions.txt")
 cmd = args[0] if args else ""
+def _count(name):
+    """How many times `name` was called before this one (a file, so the count survives separate processes)."""
+    p = os.path.join(d, name)
+    n = int(open(p).read()) if os.path.exists(p) else 0
+    open(p, "w").write(str(n + 1))
+    return n
+
 if cmd == "sessions":
+    # FAKE_SESSIONS_FAIL=exit1|garbage makes the listing unusable, for the first FAKE_SESSIONS_FAIL_TIMES calls
+    fail = os.environ.get("FAKE_SESSIONS_FAIL")
+    if fail and _count("sessions_calls") < int(os.environ.get("FAKE_SESSIONS_FAIL_TIMES", "999")):
+        if fail == "garbage":
+            print("Traceback (most recent call last):\n  File \"cli.py\", line 9, in <module>\nRuntimeError: backend list unavailable")
+            sys.exit(0)
+        print("Error: failed to reach the Colab server (connection reset by peer)")
+        sys.exit(1)
     if os.path.exists(sf) and open(sf).read().strip(): print(open(sf).read(), end="")
     else: print("[colab] No active sessions found on server.")   # what the real CLI prints
 elif cmd == "new":

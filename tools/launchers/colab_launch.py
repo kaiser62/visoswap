@@ -44,6 +44,12 @@ DEPS_LIMIT_S = 40 * 60
 DEPS_STALL_S = 10 * 60         # the install log has not grown for this long
 HEARTBEAT_S = 60
 REFUSED = "Colab refused the assignment: too many active sessions, or a temporary usage or capacity limit"
+NO_SESSIONS = "No active sessions found on server"
+LISTING_TRIES = 3              # `colab sessions` attempts before the list counts as unknown
+LISTING_GAP_S = 5
+LISTING_UNKNOWN = "could not list Colab sessions: "
+LISTING_NEXT = ("check the network and run `colab sessions` in a terminal; while the list is unknown the launcher "
+                "neither requests a GPU nor claims there is none")
 DEFAULT_GPU = "L4"       # L4 burns compute units while it exists (see `colab usage`); T4 is the cheaper option (--gpu T4)
 
 
@@ -66,6 +72,16 @@ def parse_sessions(out: str) -> List[Dict[str, str]]:
         res.append({"name": m.group(1), "id": m.group(2), "hardware": hw.group(1).strip() if hw else ""})
     return res
 
+
+def listing_valid(rc: int, out: str) -> bool:
+    """A `colab sessions` answer is only a listing when it says so: a crash, a network error or a timeout must never
+    read as 'no sessions' (that would request a second GPU, or report NO_SESSION while one bills)."""
+    if rc != 0:
+        return False
+    return bool(parse_sessions(out)) or NO_SESSIONS in out
+
+class SessionListingError(LaunchError):
+    """`colab sessions` could not be read. The list is *unknown* — not empty."""
 
 def choose_session(sessions: List[Dict[str, str]], wanted: str) -> Dict[str, str]:
     """Returns {'action': 'reuse'|'create'|'abort', 'session': name, 'why': ...}. Never 'create' when one exists."""
@@ -128,6 +144,7 @@ class Colab:
         self.session = cfg.get("COLAB_SESSION") or self.gpu.lower()
         self.ref = cfg.get("VISOSWAP_REF") or "master"
         self.held: Optional[str] = None      # set once this run knows a session exists (it bills until --down)
+        self._listing_error = ""             # why the last `sessions` attempt was unknown
         self.heartbeat_s, self._drops = HEARTBEAT_S, 0
 
     def c(self, *args, mutating=False, timeout=120):
@@ -139,7 +156,25 @@ class Colab:
         return r
 
     def sessions(self) -> List[Dict[str, str]]:
-        return parse_sessions(self.c("sessions").out)
+        """The server's sessions, or SessionListingError. Never `[]` because the call failed."""
+        last = ""
+        for i in range(LISTING_TRIES):
+            r = self.c("sessions")          # raises for a missing CLI / a logged-out CLI, as before
+            if listing_valid(r.rc, r.out):
+                return parse_sessions(r.out)
+            last = ((r.out.strip().splitlines() or [""])[-1] or f"exit {r.rc}")[:120]
+            if i < LISTING_TRIES - 1:
+                self.rep.log(f"sessions listing attempt {i + 1} failed ({last}); retrying in {LISTING_GAP_S}s")
+                self.sleep(LISTING_GAP_S)
+        raise SessionListingError(LISTING_UNKNOWN + last, LISTING_NEXT)
+
+    def _choose(self) -> Optional[Dict[str, str]]:
+        """`choose_session` over a fresh listing; None when the listing itself is unknown."""
+        try:
+            return choose_session(self.sessions(), self.session)
+        except SessionListingError as exc:
+            self._listing_error = str(exc)
+            return None
 
     def ensure_session(self, max_wait: int) -> str:
         sess = self.sessions()
@@ -168,24 +203,44 @@ class Colab:
         while True:
             n += 1
             # a failed-looking `new` may have succeeded: always re-check first
-            if choose_session(self.sessions(), self.session)["action"] != "create":
+            d = self._choose()
+            if d is None:
+                self._wait_on_unknown_listing(n, t0, max_wait)
+                continue
+            if d["action"] != "create":
                 self.rep.log(f"session available after {n - 1} attempt(s)")
                 return self.session
             r = self.c("new", "-s", self.session, "--gpu", self.gpu, mutating=True, timeout=300)
             why = re.search(r"Service Unavailable|Backend rejected[^\n]*|quota[^.\n]*|[A-Za-z]*Error[^|\n]*", r.out)
             refused = REFUSED if re.search(r"TooManyAssignments|Allocation refused|precondition failed", r.out) else ""
-            if re.search(r"rejected accelerator|quota or entitlement", r.out, re.I) and choose_session(self.sessions(), self.session)["action"] == "create":
+            # The list after `new` decides what happened. Unknown is not "assigned" and is not a reason for a second
+            # `new`: wait for a valid listing first.
+            d = self._choose()
+            if d is None:
+                self._wait_on_unknown_listing(n, t0, max_wait)
+                continue
+            if re.search(r"rejected accelerator|quota or entitlement", r.out, re.I) and d["action"] == "create":
                 # a permanent refusal for this account/GPU, not a capacity blip: retrying for 30 minutes cannot help
                 raise LaunchError(f"Colab refused a {self.gpu} for this account: " + (why.group(0)[:160] if why else "quota or entitlement"),
                                   "try --gpu T4 (free tier) or check your compute units / Colab plan")
-            if choose_session(self.sessions(), self.session)["action"] != "create":
+            if d["action"] != "create":
                 self.rep.log(f"attempt {n}: {self.gpu} assigned")
                 return self.session
             self.rep.log(f"attempt {n}: {refused or why.group(0) if refused or why else (r.out.splitlines() or ['no output'])[-1][:80]}")
-            if self.clock() - t0 + RETRY_INTERVAL_S > max_wait:
-                raise LaunchError(f"no {self.gpu} became available within {max_wait // 60} min",
-                                  "retry later, raise --max-wait, or try the other GPU (--gpu T4 / --gpu L4); capacity is often short at peak hours")
+            self._check_max_wait(t0, max_wait)
             self.sleep(RETRY_INTERVAL_S)
+
+    def _check_max_wait(self, t0: float, max_wait: int):
+        if self.clock() - t0 + RETRY_INTERVAL_S > max_wait:
+            raise LaunchError(f"no {self.gpu} became available within {max_wait // 60} min",
+                              "retry later, raise --max-wait, or try the other GPU (--gpu T4 / --gpu L4); capacity is often short at peak hours")
+
+    def _wait_on_unknown_listing(self, n: int, t0: float, max_wait: int):
+        """The list could not be read: say so, wait, and request nothing (a `new` here could be a second GPU)."""
+        self.rep.log(f"attempt {n}: {self._listing_error or LISTING_UNKNOWN.strip()}; "
+                     "waiting without requesting a GPU while the session list is unknown")
+        self._check_max_wait(t0, max_wait)
+        self.sleep(RETRY_INTERVAL_S)
 
     def remote(self, name: str, script: str, timeout: int, **cfg) -> str:
         base = dict(repo_dir=REMOTE_REPO, token_file=REMOTE_TOKEN, api_key_file=REMOTE_API_KEY, ref=self.ref, repo_url=REPO_URL, subset="default",
