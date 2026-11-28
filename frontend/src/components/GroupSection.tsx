@@ -30,6 +30,8 @@ interface GroupSectionProps {
   open: boolean
   onToggle: () => void
   id?: string
+  /** Hidden by a search that matches nothing here; still mounted. */
+  hidden?: boolean
 }
 
 export function GroupSection({
@@ -45,6 +47,7 @@ export function GroupSection({
   open,
   onToggle,
   id,
+  hidden = false,
 }: GroupSectionProps) {
   const parts = sectionParts(name, keys)
 
@@ -53,7 +56,10 @@ export function GroupSection({
     (visibleKeys !== null && !visibleKeys.has(key))
 
   return (
-    <section id={id} className="overflow-hidden rounded-lg border border-line bg-card">
+    <section
+      id={id}
+      className={`overflow-hidden rounded-lg border border-line bg-card${hidden ? ' hidden' : ''}`}
+    >
       <h2>
         <button
           type="button"
@@ -70,7 +76,11 @@ export function GroupSection({
       {/* Always mounted; closed is display:none. */}
       <div className={open ? '' : 'hidden'}>
         {parts.map((part, index) => (
-          <div key={part.title ?? index} className="border-b border-line last:border-b-0">
+          <div
+            key={part.title ?? index}
+            // A part with no row left to show takes its sub-heading with it.
+            className={part.keys.every(isHidden) ? 'hidden' : 'border-b border-line last:border-b-0'}
+          >
             {part.title ? (
               <div className="bg-card px-4 pt-2 pb-1 text-xs font-semibold uppercase tracking-wide text-muted">
                 {part.title}

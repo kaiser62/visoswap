@@ -9,7 +9,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../App'
-import { QUALITY_PRESETS, QUALITY_CARD_KEYS } from '../lib/quality'
+import { QUALITY_PRESETS, QUALITY_CARD_KEYS, describeValues } from '../lib/quality'
 import {
   DEFAULT_OPEN_SECTIONS,
   OTHER_GROUP,
@@ -315,6 +315,120 @@ describe('tidy settings panel', () => {
     await waitFor(() => {
       expect((swapper?.lastElementChild as HTMLElement).className).not.toContain('hidden')
     })
+  })
+})
+
+/** Keys of a section whose row is not hidden by anything inside the section. */
+function shownKeys(group: string): string[] {
+  const section = document.getElementById(`group-${group}`) as HTMLElement
+  return Array.from(section.querySelectorAll<HTMLElement>('[data-key]'))
+    .filter((el) => {
+      for (let node = el.parentElement; node && node !== section; node = node.parentElement) {
+        if (node.classList.contains('hidden')) return false
+      }
+      return true
+    })
+    .map((el) => el.dataset.key as string)
+}
+
+const sectionEl = (group: string) => document.getElementById(`group-${group}`) as HTMLElement
+
+describe('desktop search', () => {
+  it('shows only matching rows and sections, and everything again when cleared', async () => {
+    const user = userEvent.setup()
+    stubFetch([])
+    render(<App />)
+    await ready()
+    const before = shownKeys('Face Restorer')
+    const box = screen.getByLabelText('Search settings')
+
+    await user.type(box, 'blend')
+    const found = shownKeys('Face Restorer')
+    expect(found).toContain('FaceRestorerBlendSlider')
+    for (const key of found) {
+      expect(`${key} ${widgets[key].label}`.toLowerCase()).toContain('blend')
+    }
+
+    await user.clear(box)
+    expect(shownKeys('Face Restorer')).toEqual(before)
+    expect(sectionEl('Face Mask').classList.contains('hidden')).toBe(false)
+  }, 30000)
+
+  it('a group name shows its unlocked rows', async () => {
+    const user = userEvent.setup()
+    stubFetch([])
+    render(<App />)
+    await ready()
+    await user.type(screen.getByLabelText('Search settings'), 'Swapper')
+    expect(shownKeys('Swapper')).toContain('SwapModelSelection')
+    expect(shownKeys('Swapper')).toContain('SwapperResSelection')
+  }, 30000)
+
+  it('says when nothing matches, and a sidebar click leaves the search', async () => {
+    const user = userEvent.setup()
+    stubFetch([])
+    render(<App />)
+    await ready()
+    Element.prototype.scrollIntoView = vi.fn()
+    const box = screen.getByLabelText('Search settings') as HTMLInputElement
+
+    await user.type(box, 'zzzz')
+    expect(screen.getByText('No settings match this search.')).toBeTruthy()
+    expect(sectionEl('Face Mask').classList.contains('hidden')).toBe(true)
+    expect(document.querySelectorAll('[data-key]').length).toBe(keys.length)
+
+    const nav = screen.getByRole('navigation', { name: 'Settings sections' })
+    await user.click(within(nav).getByRole('button', { name: /^Face Mask/ }))
+    expect(box.value).toBe('')
+    expect(sectionEl('Face Mask').classList.contains('hidden')).toBe(false)
+    expect((sectionEl('Face Mask').lastElementChild as HTMLElement).className).not.toContain('hidden')
+    expect(screen.queryByText('No settings match this search.')).toBeNull()
+  }, 30000)
+})
+
+describe('quality card while saving', () => {
+  it('takes no tap until the save returns', async () => {
+    const user = userEvent.setup()
+    const base = stubFetch([])
+    let release: () => void = () => {}
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'PUT') {
+          await new Promise<void>((resolve) => {
+            release = resolve
+          })
+          return jsonResponse({
+            values: { ...defaultValues(), FaceRestorerEnableToggle: true },
+          })
+        }
+        return base(url, init)
+      }),
+    )
+    render(<App />)
+    await ready()
+    const card = within(screen.getByTestId('quality-card'))
+    await user.click(card.getByRole('button', { name: '128 + Restore' }))
+    await user.click(card.getByRole('button', { name: 'Save to apply' }))
+
+    expect(card.getByRole('button', { name: '256' })).toBeDisabled()
+    expect(card.getByRole('button', { name: '75' })).toBeDisabled()
+    expect(card.getByRole('slider', { name: 'Restorer blend' })).toBeDisabled()
+
+    release()
+    await waitFor(() => expect(card.getByRole('button', { name: '256' })).toBeEnabled())
+    expect(card.getByRole('button', { name: '75' })).toBeEnabled()
+  }, 30000)
+})
+
+describe('current settings text', () => {
+  it('names restorer 2 even when restorer 1 is off', () => {
+    const values = {
+      SwapperResSelection: '128',
+      FaceRestorerEnableToggle: false,
+      FaceRestorerEnable2Toggle: true,
+    }
+    expect(describeValues(values)).toBe('128 · restorer off · restorer 2 on')
   })
 })
 

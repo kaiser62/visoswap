@@ -61,7 +61,9 @@ export function QualityCard() {
                 key={preset.id}
                 type="button"
                 onClick={() => apply(preset.id)}
-                disabled={!inswapper}
+                // A save replaces the editor values when it returns, so a tap made
+                // meanwhile would be lost.
+                disabled={!inswapper || saving}
                 aria-pressed={active}
                 className={`rounded-lg border px-3 py-2 text-sm font-semibold transition-colors ${
                   active
@@ -106,6 +108,7 @@ export function QualityCard() {
               max={100}
               step={1}
               value={blend}
+              disabled={saving}
               onChange={(e) => setValue('FaceRestorerBlendSlider', Number(e.target.value))}
               aria-label="Restorer blend"
               className="w-full accent-accent"
@@ -116,11 +119,13 @@ export function QualityCard() {
                   key={value}
                   type="button"
                   onClick={() => setValue('FaceRestorerBlendSlider', value)}
+                  disabled={saving}
+                  aria-pressed={blend === value}
                   className={`flex-1 rounded border px-2 py-1 text-xs font-semibold ${
                     blend === value
                       ? 'border-accent bg-accent/15 text-accent'
                       : 'border-line bg-raised text-text'
-                  }`}
+                  } disabled:opacity-50`}
                 >
                   {value}
                 </button>

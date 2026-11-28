@@ -87,15 +87,18 @@ export function matchingPreset(values: Values | null): QualityPreset | null {
 export function describeValues(values: Values | null): string {
   if (!values) return ''
   const resolution = String(values.SwapperResSelection ?? '')
-  if (!values.FaceRestorerEnableToggle) return `${resolution} · restorer off`
+  // Restorer 2 does not depend on restorer 1, so it is named in both cases.
+  const second = values.FaceRestorerEnable2Toggle ? ['restorer 2 on'] : []
+  if (!values.FaceRestorerEnableToggle) {
+    return [resolution, 'restorer off', ...second].join(' · ')
+  }
   const parts = [
     resolution,
     String(values.FaceRestorerTypeSelection ?? ''),
     String(values.FaceRestorerDetTypeSelection ?? ''),
     `blend ${Number(values.FaceRestorerBlendSlider ?? 0)}`,
   ]
-  if (values.FaceRestorerEnable2Toggle) parts.push('restorer 2 on')
-  return parts.join(' · ')
+  return [...parts, ...second].join(' · ')
 }
 
 /** The `[key, value]` pairs a tap still has to write. Empty means already there. */

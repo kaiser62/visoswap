@@ -6,6 +6,7 @@
  */
 
 import { useEffect, useMemo, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { Header } from './components/Header'
 import { GalleryView } from './components/GalleryView'
 import { GroupSection } from './components/GroupSection'
@@ -158,8 +159,16 @@ function StudioBody() {
   // Clicking a sidebar group scrolls its section into view; the sidebar stays
   // in sync with whichever section is nearest the viewport top.
   const scrollToGroup = (group: string) => {
-    setActiveGroup(group)
-    setOpenOverrides((prev) => ({ ...prev, [group]: true }))
+    // A section the search does not match is hidden: drop the search first, and
+    // render at once so there is something to scroll to.
+    const target = sections.find((section) => section.name === group)
+    const hiddenBySearch =
+      searching && target !== undefined && !groupMatches(group, target.keys)
+    flushSync(() => {
+      setActiveGroup(group)
+      if (hiddenBySearch) setSearch('')
+      setOpenOverrides((prev) => ({ ...(hiddenBySearch ? {} : prev), [group]: true }))
+    })
     document
       .getElementById(`group-${group}`)
       ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -224,25 +233,30 @@ function StudioBody() {
                   let current: string | null = null
                   for (const section of sections) {
                     const el = document.getElementById(`group-${section.name}`)
-                    if (el && el.offsetTop - target.scrollTop <= 80) current = section.name
+                    // A section a search hid has offsetTop 0 and must not take the highlight.
+                    if (!el || el.classList.contains('hidden')) continue
+                    if (el.offsetTop - target.scrollTop <= 80) current = section.name
                   }
                   if (current && current !== activeGroup) setActiveGroup(current)
                 }}
               >
+                {searching && !sections.some((s) => groupMatches(s.name, s.keys)) && (
+                  <p className="text-sm text-muted">No settings match this search.</p>
+                )}
                 {sections.map((section) => {
                   const matched = groupMatches(section.name, section.keys)
                   const open =
                     openOverrides[section.name] ??
                     (searching ? matched : DEFAULT_OPEN_SECTIONS.includes(section.name))
+                  // A match on the group's name counts for every key in it.
                   const visible = searching
-                    ? matched
-                      ? null
-                      : new Set(section.keys.filter((key) => keyMatches(section.name, key)))
+                    ? new Set(section.keys.filter((key) => keyMatches(section.name, key)))
                     : null
                   return (
                     <GroupSection
                       key={section.name}
                       id={`group-${section.name}`}
+                      hidden={searching && !matched}
                       name={section.name}
                       title={section.title}
                       keys={section.keys}

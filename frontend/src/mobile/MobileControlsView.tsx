@@ -105,6 +105,8 @@ export function MobileControlsView() {
 
   return (
     <div className="space-y-4 p-4 pb-32">
+      <QualityCard />
+
       {/* Search & Preset Row */}
       <div className="space-y-2">
         <div className="relative">
@@ -152,8 +154,6 @@ export function MobileControlsView() {
           </div>
         </div>
       </div>
-
-      <QualityCard />
 
       <label className="flex items-center gap-2 rounded-xl border border-line bg-card px-3 py-2 text-xs text-muted">
         <input
