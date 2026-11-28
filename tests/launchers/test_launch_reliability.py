@@ -271,3 +271,51 @@ def test_the_dashboard_card_shows_the_orphan_as_a_warning(tmp_path, monkeypatch)
     assert card["state"] == "stranded"                       # never "down": it bills
     assert card["orphan"] is True
     assert any("another machine" in w for w in card["warnings"])
+
+
+# =========== Part 3: Stop must be confirmed
+def _down(tmp_path, monkeypatch, sessions=ROW, **env):
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=sessions, **env)
+    monkeypatch.setenv("VISOSWAP_HOME", str(tmp_path / "home"))
+    args = CL.build_parser().parse_args(["--down"] + ARGS)
+    return co, clk, d, args
+
+
+def test_a_confirmed_stop_reports_stopped(tmp_path, monkeypatch):
+    co, clk, d, args = _down(tmp_path, monkeypatch)
+    res = CL.down(args, {}, co.rep, co.run, co)
+    assert res["ok"] is True and res["state"] == "NO_SESSION"
+    assert "stopped session" in res["summary"]
+    assert [c for c in calls(d) if c.startswith("stop")] == ["stop -s t4"]
+    assert sum(1 for c in calls(d) if c.startswith("sessions")) >= 2      # one to read the endpoint, one to confirm
+
+
+def test_a_stop_that_did_nothing_is_not_reported_as_stopped(tmp_path, monkeypatch):
+    co, clk, d, args = _down(tmp_path, monkeypatch, FAKE_STOP_KEEP="1")
+    with pytest.raises(C.LaunchError, match="not confirmed"):
+        CL.down(args, {}, co.rep, co.run, co)
+    # one listing for the choice, one for the endpoint, then the three confirmation looks
+    assert sum(1 for c in calls(d) if c.startswith("sessions")) == 2 + CL.STOP_CONFIRM_TRIES
+    assert clk.t >= CL.STOP_CONFIRM_GAP_S * (CL.STOP_CONFIRM_TRIES - 1)
+
+
+def test_a_listing_failure_after_stop_is_not_confirmation(tmp_path, monkeypatch):
+    co, clk, d, args = _down(tmp_path, monkeypatch)
+    seen = {"n": 0}
+
+    def sessions():
+        seen["n"] += 1
+        if seen["n"] <= 2:                                                # the choice and the endpoint read
+            return [{"name": "t4", "id": "gpu-t4-fake", "hardware": "T4"}]
+        raise CL.SessionListingError(CL.LISTING_UNKNOWN + "network reset", CL.LISTING_NEXT)
+    co.sessions = sessions
+    with pytest.raises(C.LaunchError, match="not confirmed"):
+        CL.down(args, {}, co.rep, co.run, co)
+
+
+def test_a_dry_run_stop_does_not_confirm_anything(tmp_path, monkeypatch):
+    co, clk, d, args = _down(tmp_path, monkeypatch)
+    co.run = C.Runner(co.rep, dry_run=True)
+    res = CL.down(args, {}, co.rep, co.run, co)
+    assert res["state"] == "dry-run"
+    assert not any(c.startswith("stop") for c in calls(d))

@@ -772,12 +772,38 @@ def down(args, cfg, rep, run, co: Colab) -> dict:
     if d["action"] != "reuse":
         return {"ok": True, "state": "NO_SESSION", "summary": "no session to stop"}
     co.session = d["session"]
+    # `colab stop` exits 0 even when it did nothing, so the row itself is remembered and looked for afterwards.
+    endpoint = next((x.get("id") for x in co.sessions() if x["name"] == co.session), None)
     if not confirm(f"Stop Colab session '{co.session}'? The backend goes offline and a new T4 may be hard to get.", args.yes, rep):
         return {"ok": True, "state": "RUNNING", "summary": "aborted"}
     co.stop_session()
     if run.dry_run:
         return {"ok": True, "state": "dry-run", "summary": f"dry run: would stop session {co.session}"}
+    confirm_stopped(co, endpoint, rep)
     return {"ok": True, "state": "NO_SESSION", "summary": f"stopped session {co.session}"}
+
+STOP_CONFIRM_TRIES = 3
+STOP_CONFIRM_GAP_S = 5
+
+def confirm_stopped(co: Colab, endpoint: Optional[str], rep) -> None:
+    """`stop` is only believed when the session is gone from a *valid* listing: a failed listing is not proof."""
+    last = ""
+    for i in range(STOP_CONFIRM_TRIES):
+        if i:
+            co.sleep(STOP_CONFIRM_GAP_S)
+        try:
+            rows = co.sessions()
+        except SessionListingError as exc:
+            last = str(exc)
+            rep.log(f"stop confirmation attempt {i + 1}: {exc}")
+            continue
+        if not any(r["name"] == co.session or (endpoint and r.get("id") == endpoint) for r in rows):
+            rep.log(f"stop confirmed: '{co.session}' is no longer listed")
+            return
+        last = f"'{co.session}' is still listed"
+        rep.log(f"stop confirmation attempt {i + 1}: {last}")
+    raise LaunchError("the stop was not confirmed: the GPU may still be billing",
+                      "check Colab > Runtime > Manage sessions in the browser; the launcher never reports an unconfirmed stop")
 
 
 def logs(args, co: Colab) -> dict:

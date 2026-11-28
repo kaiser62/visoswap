@@ -63,5 +63,13 @@ elif cmd == "usage":
             print("Current balance: 12.50 compute units\nUsage rate: 0.00/hr")
             sys.exit(0)
         print("EOFError" if not _code else "invalid_grant", file=sys.stderr); sys.exit(1)
-elif cmd in ("upload", "stop"):
+elif cmd == "stop":
+    # The real CLI exits 0 even for an unknown session, and its row is gone afterwards. FAKE_STOP_KEEP=1
+    # leaves the row in place (a stop that silently did nothing).
+    name = args[args.index("-s") + 1] if "-s" in args else ""
+    if not os.environ.get("FAKE_STOP_KEEP") and os.path.exists(sf):
+        keep = [l for l in open(sf).read().splitlines() if f"[{name}]" not in l]
+        open(sf, "w").write("\n".join(keep) + ("\n" if keep else ""))
+    print("ok")
+elif cmd == "upload":
     print("ok")
