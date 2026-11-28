@@ -5,8 +5,13 @@ ARG TARGETARCH=amd64
 COPY fetch_cloudflared.py /tmp/fetch_cloudflared.py
 # six is pinned explicitly: kaggle 2.2.5 imports it at module scope but does not declare it, so a clean
 # python:3.13-slim gets no transitive copy and every `kaggle` subcommand dies with ModuleNotFoundError.
+# The CLI versions are pinned to what the LAN server actually runs (kaggle==2.2.5, kagglesdk==0.1.38,
+# google-colab-cli==0.8.0, keyrings.alt==5.0.2): a floating CLI is why a launch behaves differently on two machines
+# (`colab sessions` output, the `?` rows, `stop` exiting 0 when it did nothing). The pinned install comes last so the
+# exact versions win.
 RUN pip install --no-cache-dir fastapi==0.115.6 uvicorn==0.34.0 kaggle six==1.17.0 google-colab-cli keyrings.alt \
  && python /tmp/fetch_cloudflared.py ${TARGETARCH} && chmod 755 /usr/local/bin/cloudflared && /usr/local/bin/cloudflared --version \
+ && pip install --no-cache-dir kaggle==2.2.5 kagglesdk==0.1.38 google-colab-cli==0.8.0 keyrings.alt==5.0.2 \
  && kaggle --version && colab version \
  && useradd -m -u 1000 app && install -d -o 1000 -g 1000 -m 700 /data/visoswap /data/visoswap/home /data/visoswap/xdg /data/visoswap/home/.kaggle
 # Everything mutable lives under /data/visoswap (the persisted volume): env files, webui_token, Kaggle config, a writable HOME

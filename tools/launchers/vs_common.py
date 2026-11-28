@@ -320,6 +320,32 @@ def normalize_host(host: str) -> str:
     return (host or "").replace("https://", "").replace("http://", "").strip().strip("/")
 
 
+HISTORY_LIMIT = 200
+HISTORY_CATEGORIES = ("list", "orphan", "assign", "probe", "deps", "repo", "models", "start", "public_url",
+                      "cancelled", "other")
+
+def history_record(action: str, gpu: Optional[str], ok: bool, seconds: float, step: str = "",
+                   category: str = "") -> dict:
+    """One line of the launch history: what was tried, whether it worked and how long it took. No error text, no
+    URL, no session id, no endpoint, no key — only fixed words and numbers, so the file is safe to keep."""
+    rec = {"at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "action": action, "gpu": gpu,
+           "ok": bool(ok), "s": round(float(seconds), 1), "step": step or ""}
+    if not ok:
+        rec["cat"] = category if category in HISTORY_CATEGORIES else "other"
+    return rec
+
+def append_history(rec: dict, home: Optional[Path] = None, limit: int = HISTORY_LIMIT) -> None:
+    """Append one JSON line (mode 600) and keep the newest `limit` lines. A write error never changes a result."""
+    try:
+        home = home or visoswap_home()
+        path = home / "launch_history.jsonl"
+        home.mkdir(parents=True, exist_ok=True)
+        lines = path.read_text().splitlines() if path.is_file() else []
+        lines = (lines + [json.dumps(rec, ensure_ascii=False)])[-limit:]
+        write_private(path, "\n".join(lines) + "\n")
+    except Exception:
+        pass                     # measuring the success rate must never break a launch
+
 def save_url(target: str, url: str, rep: Reporter, dry_run: bool, clipboard: bool, home: Optional[Path] = None,
              also: Sequence[str] = ()) -> None:
     home = home or visoswap_home()

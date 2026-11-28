@@ -31,8 +31,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import vs_cf  # noqa: E402
 import vs_preflight as P  # noqa: E402
 import vs_remote  # noqa: E402
-from vs_common import (REPO_URL, read_relay_line, LaunchError, Reporter, Runner, common_args, confirm, fetch_health,  # noqa: E402
-                       can_prompt, load_config, make_reporter, normalize_host, save_url, target_lock, visoswap_home, wait_until, write_private)
+from vs_common import (REPO_URL, read_relay_line, LaunchError, Reporter, Runner, append_history, common_args, confirm,  # noqa: E402
+                       fetch_health, history_record, can_prompt, load_config, make_reporter, normalize_host, save_url,
+                       target_lock, visoswap_home, wait_until, write_private)
 
 REMOTE_REPO = "/content/visoswap"
 REMOTE_TOKEN = "/content/cf_token"
@@ -884,6 +885,43 @@ def install_colab_token(raw: str, cfg, rep, run, co: Colab) -> dict:
     return {"ok": True, "summary": "Colab login imported and valid"}
 
 
+HISTORY_RULES = (
+    ("could not list Colab sessions", "list"),
+    ("cannot control it", "orphan"),
+    ("not confirmed", "public_url"),
+    ("became available", "assign"),
+    ("Colab refused a", "assign"),
+    ("could not query the Colab session", "probe"),
+    ("lost contact with the Colab runtime", "probe"),
+    ("not healthy", "public_url"),
+    ("not reachable through the tunnel", "public_url"),
+    ("did not connect", "start"),
+    ("no completion marker", "start"),
+)
+
+def history_category(error: str, last_step: str = "") -> str:
+    """A short fixed word for why a launch failed: never the error text, a URL, a session id or a key."""
+    low = (error or "").lower()
+    # A named remote step wins: "step 'deps' failed: no completion marker" is a deps failure, not a tunnel one.
+    for step in ("deps", "repo", "models", "start"):
+        if f"remote step '{step}' failed" in (error or ""):
+            return step
+    for needle, cat in HISTORY_RULES:
+        if needle.lower() in low:
+            return cat
+    for step, cat in (("deps", "deps"), ("repo", "repo"), ("models", "models"), ("start", "start")):
+        if step in (last_step or "").lower():
+            return cat
+    return "other"
+
+def record_history(action: str, co: Colab, ok: bool, seconds: float, last_step: str, error: str = "") -> None:
+    """One line per real launch/restart, so the success rate can be measured. Never changes the outcome."""
+    try:
+        append_history(history_record(action, co.gpu, ok, seconds, last_step,
+                                      "" if ok else history_category(error, last_step)))
+    except Exception:
+        pass
+
 def build_parser():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     common_args(ap, "colab")
@@ -935,13 +973,31 @@ def main(argv=None) -> int:
         elif args.logs:
             res = logs(args, co)
         else:
-            with (contextlib.nullcontext() if args.dry_run else target_lock("colab", rep)):
-                if args.down:
-                    res = down(args, cfg, rep, run, co)
-                elif args.restart and not args.setup:
-                    res = restart(args, cfg, rep, run, co)
-                else:
-                    res = launch(args, cfg, rep, run, co)
+            action = "down" if args.down else ("restart" if args.restart and not args.setup else "launch")
+            steps: List[str] = []
+            orig_step = rep.step
+            rep.step = lambda msg: (steps.append(str(msg)), orig_step(msg))[1]   # remember the last step for the history
+            t0 = time.monotonic()
+            try:
+                with (contextlib.nullcontext() if args.dry_run else target_lock("colab", rep)):
+                    if args.down:
+                        res = down(args, cfg, rep, run, co)
+                    elif args.restart and not args.setup:
+                        res = restart(args, cfg, rep, run, co)
+                    else:
+                        res = launch(args, cfg, rep, run, co)
+            except LaunchError as exc:
+                if action in ("launch", "restart") and not args.dry_run:
+                    record_history(action, co, False, time.monotonic() - t0, steps[-1] if steps else "", str(exc))
+                raise
+            except BaseException:
+                if action in ("launch", "restart") and not args.dry_run:
+                    record_history(action, co, False, time.monotonic() - t0, steps[-1] if steps else "", "cancelled")
+                raise
+            finally:
+                rep.step = orig_step
+            if action in ("launch", "restart") and not args.dry_run:
+                record_history(action, co, True, time.monotonic() - t0, steps[-1] if steps else "")
         ok = res.pop("ok", True)
         rep.result(ok, **res)
         return 0 if ok else 1

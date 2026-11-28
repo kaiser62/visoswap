@@ -3,6 +3,8 @@
 A listing that crashed, timed out or answered garbage used to parse as `[]`: `launch` then asked for a second
 GPU, `--status` said NO_SESSION and `--down` said there was nothing to stop, while a GPU billed.
 """
+import json
+import os
 import sys
 from pathlib import Path
 import pytest
@@ -471,3 +473,133 @@ def test_a_tunnel_that_never_connects_gives_up_with_the_tail():
     assert ok is False
     assert printed[-2:] == ["line a", "line b"]                      # the redacted tail, then the caller fails
     assert any("did not connect" in m for m in printed)
+
+
+# =========== Part 5: the launch history
+TOKEN = "eyJhIjoiZmFrZWFjY291bnQiLCJ0IjoiZmFrZXR1bm5lbCIsInMiOiJzZWNyZXQifQ"
+
+
+def _hist(tmp_path):
+    return tmp_path / "home" / "launch_history.jsonl"
+
+
+def _lines(tmp_path):
+    p = _hist(tmp_path)
+    return [json.loads(l) for l in p.read_text().splitlines()] if p.is_file() else []
+
+
+def test_a_successful_launch_records_one_line(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    monkeypatch.setenv("VISOSWAP_HOME", str(home))
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ROW)
+
+    def ok_launch(args, cfg, rep, run, co, fetch=None, home_=None):
+        rep.step("Provision: Cloudflare tunnel")
+        return {"ok": True, "state": "RUNNING", "url": "https://h.example.org"}
+    monkeypatch.setattr(CL, "launch", ok_launch)
+    monkeypatch.setattr(CL, "load_config", lambda t, **k: {})
+    monkeypatch.setattr(CL, "make_reporter", lambda a, c: (co.rep, None)[0])
+    assert CL.main(["--yes", "--no-clipboard", "--json"]) == 0
+    rows = _lines(tmp_path)
+    assert len(rows) == 1
+    rec = rows[0]
+    assert rec["action"] == "launch" and rec["ok"] is True and rec["gpu"] == "L4"
+    assert isinstance(rec["s"], (int, float)) and rec["step"]
+    assert "cat" not in rec                                        # a success has no failure category
+    assert oct(_hist(tmp_path).stat().st_mode & 0o777) == "0o600"
+
+
+def test_a_failed_launch_records_a_category_and_no_secrets(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    monkeypatch.setenv("VISOSWAP_HOME", str(home))
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ROW)
+
+    def bad_launch(args, cfg, rep, run, co, fetch=None, home_=None):
+        rep.step("Provision: session")
+        raise C.LaunchError("could not list Colab sessions: " + TOKEN, "check the network")
+    monkeypatch.setattr(CL, "launch", bad_launch)
+    monkeypatch.setattr(CL, "load_config", lambda t, **k: {})
+    monkeypatch.setattr(CL, "make_reporter", lambda a, c: co.rep)
+    assert CL.main(["--yes", "--no-clipboard", "--json"]) == 1
+    rec = _lines(tmp_path)[0]
+    assert rec["ok"] is False and rec["cat"] == "list"
+    body = _hist(tmp_path).read_text()
+    assert TOKEN not in body and "http" not in body and "example.org" not in body
+    assert set(rec) <= {"at", "action", "gpu", "ok", "s", "step", "cat"}
+    assert co.rep.result_data["ok"] is False                     # the launch result itself is unchanged
+
+
+def test_a_dry_run_writes_no_history(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    monkeypatch.setenv("VISOSWAP_HOME", str(home))
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ROW)
+    monkeypatch.setattr(CL, "launch", lambda *a, **k: {"ok": True, "state": "dry-run"})
+    monkeypatch.setattr(CL, "load_config", lambda t, **k: {})
+    monkeypatch.setattr(CL, "make_reporter", lambda a, c: co.rep)
+    assert CL.main(["--dry-run", "--json"]) == 0
+    assert _lines(tmp_path) == []
+
+
+def test_a_restart_is_recorded_as_a_restart(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    monkeypatch.setenv("VISOSWAP_HOME", str(home))
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ROW)
+    monkeypatch.setattr(CL, "restart", lambda args, cfg, rep, run, co: {"ok": True, "state": "RUNNING",
+                                                                        "url": "https://h.example.org"})
+    monkeypatch.setattr(CL, "load_config", lambda t, **k: {})
+    monkeypatch.setattr(CL, "make_reporter", lambda a, c: co.rep)
+    assert CL.main(["--restart", "--yes", "--no-clipboard", "--json"]) == 0
+    assert _lines(tmp_path)[0]["action"] == "restart"
+
+
+def test_down_is_not_recorded(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    monkeypatch.setenv("VISOSWAP_HOME", str(home))
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ROW)
+    monkeypatch.setattr(CL, "down", lambda args, cfg, rep, run, co: {"ok": True, "state": "NO_SESSION"})
+    monkeypatch.setattr(CL, "load_config", lambda t, **k: {})
+    monkeypatch.setattr(CL, "make_reporter", lambda a, c: co.rep)
+    assert CL.main(["--down", "--yes", "--json"]) == 0
+    assert _lines(tmp_path) == []
+
+
+def test_an_unwritable_history_does_not_fail_the_launch(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    (home).mkdir()
+    (home / "launch_history.jsonl").mkdir()          # a directory where the file should be: every write fails
+    monkeypatch.setenv("VISOSWAP_HOME", str(home))
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ROW)
+    monkeypatch.setattr(CL, "launch", lambda *a, **k: {"ok": True, "state": "RUNNING", "url": "https://h.example.org"})
+    monkeypatch.setattr(CL, "load_config", lambda t, **k: {})
+    monkeypatch.setattr(CL, "make_reporter", lambda a, c: co.rep)
+    assert CL.main(["--yes", "--no-clipboard", "--json"]) == 0    # the launch result is unchanged
+
+
+def test_each_failure_gets_its_own_category():
+    cases = [("could not list Colab sessions: x", "list"),
+             ("a Colab L4 GPU is running, but this machine cannot control it", "orphan"),
+             ("no L4 became available within 30 min", "assign"),
+             ("could not query the Colab session: dropped", "probe"),
+             ("remote step 'deps' failed: no completion marker", "deps"),
+             ("remote step 'models' failed: x", "models"),
+             ("remote step 'start' failed: tunnel did not connect", "start"),
+             ("backend is up inside Colab but not reachable through the tunnel", "public_url"),
+             ("something odd", "other")]
+    for err, cat in cases:
+        assert CL.history_category(err) == cat
+
+
+def test_only_the_newest_two_hundred_lines_are_kept(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    for i in range(C.HISTORY_LIMIT + 20):
+        C.append_history(C.history_record("launch", "L4", True, 1.0, "start"), home=home)
+    rows = [json.loads(l) for l in (home / "launch_history.jsonl").read_text().splitlines()]
+    assert len(rows) == C.HISTORY_LIMIT
+    assert oct((home / "launch_history.jsonl").stat().st_mode & 0o777) == "0o600"
+
+
+def test_the_dockerfile_pins_the_cli_versions():
+    df = (L / "webui" / "Dockerfile").read_text()
+    for pin in ("kaggle==2.2.5", "kagglesdk==0.1.38", "google-colab-cli==0.8.0", "keyrings.alt==5.0.2"):
+        assert pin in df

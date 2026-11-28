@@ -131,6 +131,23 @@ a GPU with retries every 30 s up to `--max-wait` (re-checking `colab sessions` a
 | Colab remote step failed | steps are idempotent: re-run; `--logs both` for uvicorn/tunnel logs |
 | `DNS record ... already points elsewhere` | the launcher never overwrites DNS; fix by hand or change `VISOSWAP_HOSTNAME` |
 | Another launcher run in progress | per-target lock (`~/.visoswap/<target>.lock`), shared with the web UI |
+| Colab `[?] <endpoint>` session, `Session '?' not found` | that session was started on **another machine**, so this machine has no local record of it and cannot `exec`/`stop` it. Start and stop a session from the same machine: use the machine that started it, or end it in Colab in the browser (Runtime > Manage sessions), then launch again. The launcher never adopts it, never asks for a second GPU because of it, and `--status` only probes the public URL (`orphan: true`) |
+| `could not list Colab sessions` | `colab sessions` failed (crash, network, timeout): the list is **unknown**, not empty. The launcher retries 3 times, 5 s apart, and then stops; while the list is unknown it never requests a GPU and never claims there is none. Check the network and `colab sessions` in a terminal |
+| `the stop was not confirmed` | `colab stop` exits 0 even when it did nothing. The launcher re-lists up to 3 times, 5 s apart, and only reports a stop when the session's endpoint **and** name are gone. If it says this, the GPU may still be billing: check Colab > Runtime > Manage sessions |
+| `tunnel did not connect` | the cloudflared process ran but never registered. The launcher restarts cloudflared once, then prints the last 5 tunnel log lines with token-like runs redacted. `--logs tunnel` for more; the token itself is never printed |
+
+### Launch history
+
+Every real (not `--dry-run`) `launch` and `restart` appends one JSON line to `<VISOSWAP_HOME>/launch_history.jsonl`
+(mode 600, newest 200 lines kept), so the success rate can be measured:
+
+```json
+{"at": "2026-01-31T09:12:44Z", "action": "launch", "gpu": "L4", "ok": false, "s": 214.3, "step": "Provision: session", "cat": "assign"}
+```
+
+`cat` is one fixed word — `list`, `orphan`, `assign`, `probe`, `deps`, `repo`, `models`, `start`, `public_url`,
+`cancelled`, `other` — and only appears on a failure. The file never holds an error message, a URL, a session id, an
+endpoint or a key. A write error (read-only home, full disk) is swallowed: it can never change a launch result.
 
 ## Web UI (optional)
 
