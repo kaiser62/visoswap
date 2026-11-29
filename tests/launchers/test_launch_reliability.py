@@ -793,7 +793,7 @@ def _vm(tmp_path, monkeypatch, drops=()):
         out = subprocess.run([sys.executable, "-c", src], capture_output=True, text=True, timeout=60).stdout
         return "[timed out]" if mode == "mute" else out
     monkeypatch.setattr(co, "remote", remote)
-    monkeypatch.setattr(CL, "START_POLL_S", 3)
+    monkeypatch.setattr(CL, "JOB_POLL_S", 3)
     return co, logs, calls_made
 
 
@@ -826,7 +826,7 @@ def test_a_start_that_is_never_acknowledged_gives_up_early(tmp_path, monkeypatch
         co.step("start", FAKE_JOB, 600, repo_dir=str(tmp_path))
     assert len(made) == CL.POLL_DROPS and CL.history_category(str(e.value)) == "start"
     assert not (tmp_path / "runs").exists()
-    assert CL.POLL_DROPS * (CL.START_EXEC_S + 60 + 10) < CL.START_TIMEOUT_S
+    assert CL.POLL_DROPS * (CL.JOB_EXEC_S + 60 + 10) < CL.START_TIMEOUT_S
 
 
 @pytest.mark.parametrize("healthy,state", [(True, "RUNNING"), (False, "SESSION_ONLY")])
@@ -847,3 +847,52 @@ def test_logs_that_never_arrived_are_not_ok(tmp_path, monkeypatch, reply, ok):
     monkeypatch.setattr(co, "remote", lambda *a, **k: reply)
     res = CL.logs(type("A", (), {"logs": "start", "lines": 5, "json": True})(), co)
     assert res["ok"] is ok
+
+
+# =========== deps and models: a lost exec must cost little and stay visible
+def test_a_lost_exec_costs_the_same_short_wait_in_deps_and_models(tmp_path, monkeypatch):
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ROW)
+    seen = []
+
+    def remote(name, script, timeout, **cfg):
+        seen.append((name, timeout, cfg["poll"], cfg["start"]))
+        return "[timed out]" if len(seen) in (1, 4) else ("VS_PENDING %s 0 x" % name if len(seen) in (5,) else "VS_OK " + name)
+    monkeypatch.setattr(co, "remote", remote)
+    co.deps()
+    co.models()
+    co.models()
+    assert all(t == CL.JOB_EXEC_S and wait == CL.JOB_POLL_S < t for _, t, wait, _ in seen)
+    # the first models call is re-sent as a start until one reply arrives
+    assert [s for n, _, _, s in seen if n == "models"] == [True, True, True, False]
+    assert CL.POLL_DROPS * (CL.JOB_EXEC_S + 60 + 10) <= 10 * 60
+
+
+def test_a_slow_poll_says_it_is_still_waiting(tmp_path, monkeypatch):
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ROW)
+    logs = []
+    monkeypatch.setattr(co.rep, "log", logs.append)
+    co.heartbeat_s = 0.05
+    monkeypatch.setattr(co, "remote", lambda *a, **k: time.sleep(0.3) or "VS_OK models")
+    co.models()
+    assert any(l.startswith("models: still waiting for the VM") for l in logs), logs
+
+
+@pytest.mark.parametrize("start,starts", [(True, 1), (False, 0)])
+def test_the_models_script_only_starts_a_job_when_asked(tmp_path, start, starts):
+    src = vs_remote.render(vs_remote.MODELS, repo_dir=str(tmp_path), subset="default", start=start, extra_models=None, poll=0)
+    src = src.replace('"/content/', f'"{tmp_path}/')
+    stub = ("import subprocess, sys\n_real = subprocess.Popen\n"            # pgrep still needs the real one
+            "subprocess.Popen = lambda cmd, *a, **k: print('POPEN') if cmd[0] == sys.executable else _real(cmd, *a, **k)\n")
+    p = subprocess.run([sys.executable, "-c", stub + src], capture_output=True, text=True, timeout=60)
+    assert p.stdout.count("POPEN") == starts, p.stdout + p.stderr
+
+
+@pytest.mark.parametrize("step", ["deps", "models"])
+def test_deps_and_models_stay_patient_for_about_15_minutes(tmp_path, monkeypatch, step):
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ROW)
+    seen = []
+    monkeypatch.setattr(co, "remote", lambda *a, **k: seen.append(1) or "[timed out]")
+    with pytest.raises(C.LaunchError, match="lost contact"):
+        getattr(co, step)()
+    assert len(seen) == CL.WORK_DROPS
+    assert 14 * 60 <= CL.WORK_DROPS * (CL.JOB_EXEC_S + 60 + 10) <= 16 * 60

@@ -42,12 +42,13 @@ REMOTE_REPO = "/content/visoswap"
 REMOTE_TOKEN = "/content/cf_token"
 # Worst case inside START: cloudflared 3 x 105 s, backend wait 240 s, two tunnel tries of 120 s. Keep this above it.
 START_TIMEOUT_S = 1000
-START_POLL_S = 20              # how long one poll waits on the VM for the start job
-START_EXEC_S = 45              # a lost `colab exec` costs this plus 60 s, so keep it short
+JOB_POLL_S = 20                # how long one poll waits on the VM for a detached job (deps, models, start)
+JOB_EXEC_S = 45                # a lost `colab exec` costs this plus 60 s, so keep it short
 REMOTE_API_KEY = "/content/api_key"      # VISOSWAP_API_KEY for uvicorn; no file = auth off
 API_KEY_BAD = re.compile(r'[\s;,"\\]')
 RETRY_INTERVAL_S = 30
 POLL_DROPS = 5                 # marker-less replies in a row before a polled step gives up (one dropped exec is routine)
+WORK_DROPS = 8                 # deps and models: their calls are short, and one new VM lost two in a row; about 15 min of silence
 DEPS_LIMIT_S = 40 * 60
 DEPS_STALL_S = 10 * 60         # the install log has not grown for this long
 HEARTBEAT_S = 60
@@ -354,7 +355,7 @@ class Colab:
         run_id, t0, seen, acked, self._drops = uuid.uuid4().hex, self.clock(), [], False, 0
         while True:
             try:
-                out = self._poll("start", vs_remote.START_RUN, START_EXEC_S, run_id=run_id, job=job, poll=START_POLL_S, seen=len(seen))
+                out = self._poll("start", vs_remote.START_RUN, JOB_EXEC_S, run_id=run_id, job=job, poll=JOB_POLL_S, seen=len(seen))
             except LaunchError as exc:
                 self._show_start_log()
                 what = "lost contact while the backend was starting" if acked else "the VM never confirmed that startup began"
@@ -389,20 +390,21 @@ class Colab:
         except Exception:
             pass
 
-    def _poll(self, name: str, script: str, timeout: int, **cfg) -> Optional[str]:
+    def _poll(self, name: str, script: str, timeout: int, drops: int = POLL_DROPS, **cfg) -> Optional[str]:
         """One short exec of a polled remote job. None = the reply carried no marker (dropped exec); after
-        POLL_DROPS of those in a row the runtime is treated as lost."""
-        out = self.remote(name, script, timeout, **cfg)
+        `drops` of those in a row the runtime is treated as lost."""
+        with self._heartbeat(name):            # a lost exec is silent until it times out
+            out = self.remote(name, script, timeout, **cfg)
         if self.run.dry_run or re.search(rf"VS_(OK|FAIL|PENDING) {name}\b", out):
             self._drops = 0
             return out
         self._drops += 1
         last = (out.strip().splitlines() or ["no output"])[-1][:100]
-        if self._drops >= POLL_DROPS:
+        if self._drops >= drops:
             self._drops = 0
             raise LaunchError(f"lost contact with the Colab runtime during '{name}' ({last})",
                               "the job keeps running on the VM if it is alive: launch again to pick it up, or Stop to release the GPU")
-        self.rep.log(f"{name}: no answer from the VM ({self._drops}/{POLL_DROPS}): {last}")
+        self.rep.log(f"{name}: no answer from the VM ({self._drops}/{drops}): {last}")
         self.sleep(10)
         return None
 
@@ -411,7 +413,7 @@ class Colab:
         t0 = self.clock()
         start, self._drops = True, 0
         while True:
-            out = self._poll("deps", vs_remote.DEPS, 120, poll=30, start=start, kill=False)
+            out = self._poll("deps", vs_remote.DEPS, JOB_EXEC_S, WORK_DROPS, poll=JOB_POLL_S, start=start, kill=False)
             quiet, why = 0, ""
             if out is not None:
                 start = False
@@ -436,10 +438,11 @@ class Colab:
     def models(self, limit: int = 3300, extra_models=None):
         """Model download runs as a detached remote job; poll it with short execs until it reports OK/FAIL."""
         t0 = self.clock()
-        self._drops = 0
+        self._drops, start, said = 0, True, t0
         while True:
-            out = self._poll("models", vs_remote.MODELS, 400, poll=200, extra_models=extra_models)
+            out = self._poll("models", vs_remote.MODELS, JOB_EXEC_S, WORK_DROPS, poll=JOB_POLL_S, start=start, extra_models=extra_models)
             if out is not None:
+                start = False                  # the job exists: a later poll must report how it ended, not run it again
                 if self.run.dry_run or "VS_OK models" in out:
                     return
                 if "VS_PENDING models" not in out:
@@ -447,8 +450,9 @@ class Colab:
                     raise LaunchError(f"remote step 'models' failed: {why}", "see /content/models.log via --logs; re-run (the download resumes)")
             if self.clock() - t0 > limit:
                 raise LaunchError("model download is still running after %d min" % (limit // 60), "re-run the launcher; the download continues on the VM")
-            if out is not None:
-                self.rep.log("models: still downloading")
+            if out is not None and self.clock() - said >= 60:          # the phone keeps only the last 200 lines
+                said = self.clock()
+                self.rep.log(f"models: still downloading ({_dur(said - t0)})")
 
     def stop_session(self):
         """The ONLY place that builds a `stop` command. Reached only via --down."""

@@ -159,8 +159,7 @@ LOG = "/content/models.log"; JOB = "/content/models_job.py"
 code = ("import os,sys;sys.path.insert(0,%r)\\nfrom pathlib import Path\\nfrom visoswap.models.bootstrap import repair, FAST\\n"
         "r=repair(models_dir=Path(%r),mode=FAST,subset=%r)\\nprint('BOOT_OK' if r.ok else 'BOOT_INCOMPLETE', len(r.present), flush=True)") % (REPO, MODELS, CFG["subset"])
 os.makedirs(MODELS, exist_ok=True)
-running = pgrep(JOB)
-if not running:
+if CFG.get("start", True) and not pgrep(JOB):
     open(JOB, "w").write(code)
     env = dict(os.environ, MODELS_DIR=MODELS, MODELS_SUBSET=CFG["subset"], PYTHONPATH=REPO)
     _extra = str(CFG.get("extra_models") or "").strip()
