@@ -114,6 +114,50 @@ struct DashboardClientTests {
         #expect((body["options"] as? [String: Any])?.isEmpty == true)
     }
 
+    @Test func apiOnlyForcesTheAccessKeyOn() async throws {
+        // webui=off with api_key=off is the one pair the dashboard refuses, so the
+        // payload never carries it: API only implies the key.
+        for key in ["off", "keep", nil] as [String?] {
+            let (s, c) = make { _ in .json(#"{"job":"j"}"#) }
+            _ = try await c.start(target: "colab", options: .init(apiKey: key, webui: "off"))
+            let req = try #require(s.requests.first)
+            let body = try #require(try JSONSerialization.jsonObject(with: req.body) as? [String: Any])
+            let o = try #require(body["options"] as? [String: Any])
+            #expect(o["webui"] as? String == "off")
+            #expect(o["api_key"] as? String == "on", "api_key=\(key ?? "nil") must become on when API only")
+        }
+        // Web UI left on (or kept) passes the key choice through untouched.
+        let (s2, c2) = make { _ in .json(#"{"job":"j"}"#) }
+        _ = try await c2.start(target: "colab", options: .init(apiKey: "off", webui: "on"))
+        let req2 = try #require(s2.requests.first)
+        let b2 = try #require(try JSONSerialization.jsonObject(with: req2.body) as? [String: Any])
+        let o2 = try #require(b2["options"] as? [String: Any])
+        #expect(o2["api_key"] as? String == "off" && o2["webui"] as? String == "on")
+    }
+
+    @Test func unknownWebUIOptionIsDropped() async throws {
+        let (s, c) = make { _ in .json(#"{"job":"j"}"#) }
+        _ = try await c.start(target: "kaggle", options: .init(webui: "off!"))
+        let req = try #require(s.requests.first)
+        let body = try #require(try JSONSerialization.jsonObject(with: req.body) as? [String: Any])
+        #expect((body["options"] as? [String: Any])?["webui"] == nil)
+    }
+
+    @Test func cardReportsTheModeFromHealthOrTheTarget() async throws {
+        // Health wins when it is there; a target that reports it itself (fake mode,
+        // or a kernel too old to answer health) still fills the row.
+        let withHealth = try JSONDecoder().decode(DashboardTarget.self, from: Data(#"""
+        {"state":"healthy","pending":false,"summary":"","error":"","next":"","healthy":true,"busy":false,"warnings":[],
+         "webui":"on","health":{"status":"ok","auth":"required","webui":"off"}}
+        """#.utf8))
+        #expect(withHealth.health?.webui == "off" && withHealth.webui == "on")
+        let targetOnly = try JSONDecoder().decode(DashboardTarget.self, from: Data(#"""
+        {"state":"healthy","pending":false,"summary":"","error":"","next":"","healthy":true,"busy":false,"warnings":[],
+         "webui":"off"}
+        """#.utf8))
+        #expect(targetOnly.health == nil && targetOnly.webui == "off")
+    }
+
     @Test func stopAlwaysConfirms() async throws {
         let (s, c) = make { _ in .json(#"{"job":"stopjob"}"#) }
         _ = try await c.stop(target: "kaggle")

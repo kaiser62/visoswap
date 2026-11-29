@@ -66,12 +66,17 @@ struct LauncherCard: View {
     @ViewBuilder private var healthRows: some View {
         if let info {
             let h = info.health
+            // API only is the one mode worth spelling out: "off" alone reads like a
+            // fault, and it changes what the address in this card can even do.
+            let webUI = h?.webui ?? info.webui
+            let webUIrow = webUI == "off" ? "off (API only)" : (webUI ?? "")
             let rows: [(String, String)] = [
                 ("GPU", info.gpu ?? ""),
                 ("Uptime", info.uptimeS.map(Self.duration) ?? ""),
                 ("Time left", info.timeLeftS.map(Self.duration) ?? ""),
                 ("Workers", (h?.concurrency ?? info.concurrency).map(String.init) ?? ""),
                 ("Access key", h?.auth ?? info.auth ?? ""),
+                ("Web UI", webUIrow),
                 ("Engine", h?.defaultBackend ?? ""),
                 ("Version", h?.version ?? ""),
             ].filter { !$0.1.isEmpty }

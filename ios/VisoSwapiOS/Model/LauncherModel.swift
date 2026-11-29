@@ -89,6 +89,15 @@ final class LauncherModel {
         self.defaults = defaults
         self.factory = factory
         endpointText = defaults.string(forKey: Self.urlDefaultsKey) ?? Self.defaultURL
+        #if DEBUG
+        // Test hook: point a debug build at a throwaway dashboard without typing a
+        // 40-char token into a SecureField. Debug builds only, never in a release.
+        let env = ProcessInfo.processInfo.environment
+        if let u = env["VISOSWAP_DASHBOARD_URL"], !u.isEmpty { endpointText = u }
+        if let t = env["VISOSWAP_DASHBOARD_TOKEN"], !t.isEmpty {
+            try? keyStore.setKey(t, for: Self.tokenAccount)
+        }
+        #endif
         if let t = keyStore.key(for: Self.tokenAccount) { AppLog.shared.addSecret(t) }
     }
 

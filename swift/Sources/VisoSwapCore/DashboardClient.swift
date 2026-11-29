@@ -9,6 +9,8 @@ public struct DashboardHealth: Decodable, Sendable, Equatable {
     public var status: String?
     public var concurrency: Int?
     public var auth: String?
+    /// "on" or "off": `off` = API only (VISOSWAP_WEBUI=off on the backend).
+    public var webui: String?
     public var defaultBackend: String?
     public var version: String?
     public var ffmpeg: Bool?
@@ -33,6 +35,8 @@ public struct DashboardTarget: Decodable, Sendable, Equatable {
     public var health: DashboardHealth?
     public var concurrency: Int?
     public var auth: String?
+    /// "on" or "off": the target reports it itself when health cannot be read (fake mode).
+    public var webui: String?
     public var gpu: String?
     public var uptimeS: Int?
     public var maxMinutes: Int?
@@ -57,6 +61,7 @@ public struct DashboardTarget: Decodable, Sendable, Equatable {
         health = try? c.decodeIfPresent(DashboardHealth.self, forKey: .health)
         concurrency = try? c.decodeIfPresent(Int.self, forKey: .concurrency)
         auth = try? c.decodeIfPresent(String.self, forKey: .auth)
+        webui = try? c.decodeIfPresent(String.self, forKey: .webui)
         gpu = try? c.decodeIfPresent(String.self, forKey: .gpu)
         uptimeS = try? c.decodeIfPresent(Int.self, forKey: .uptimeS)
         maxMinutes = try? c.decodeIfPresent(Int.self, forKey: .maxMinutes)
@@ -66,7 +71,7 @@ public struct DashboardTarget: Decodable, Sendable, Equatable {
 
     private enum Keys: String, CodingKey {
         case target, state, stateHelp, rawState, pending, summary, error, next, url, healthy, busy, busyAction
-        case ageS, health, concurrency, auth, gpu, uptimeS, maxMinutes, timeLeftS, warnings
+        case ageS, health, concurrency, auth, webui, gpu, uptimeS, maxMinutes, timeLeftS, warnings
     }
 }
 
@@ -292,9 +297,13 @@ public struct DashboardStartOptions: Sendable, Equatable {
     public var profile: Bool?
     /// "keep", "on" or "off".
     public var apiKey: String?
+    /// "keep", "on" or "off". `off` = API only: no page at all, and the key is mandatory.
+    public var webui: String?
 
-    public init(gpu: String? = nil, concurrency: String? = nil, profile: Bool? = nil, apiKey: String? = nil) {
+    public init(gpu: String? = nil, concurrency: String? = nil, profile: Bool? = nil, apiKey: String? = nil,
+                webui: String? = nil) {
         self.gpu = gpu; self.concurrency = concurrency; self.profile = profile; self.apiKey = apiKey
+        self.webui = webui
     }
 
     /// The `options` object of the request, restricted to the dashboard's own value sets. `gpu` is Colab-only.
@@ -303,7 +312,12 @@ public struct DashboardStartOptions: Sendable, Equatable {
         if target == "colab", let gpu, Self.gpus.contains(gpu) { o["gpu"] = gpu }
         if let c = concurrency, Self.concurrencies.contains(c) { o["concurrency"] = c == "auto" ? "auto" : Int(c)! }
         if let profile { o["profile"] = profile }
-        if let k = apiKey, ["keep", "on", "off"].contains(k) { o["api_key"] = k }
+        let off = webui == "off"
+        if let k = apiKey, ["keep", "on", "off"].contains(k), !off { o["api_key"] = k }
+        if let w = webui, ["keep", "on", "off"].contains(w) { o["webui"] = w }
+        // The dashboard refuses webui=off with api_key=off, so do not send the pair:
+        // API only turns the key on. `keep` is fine, the dashboard forces the key too.
+        if off { o["api_key"] = "on" }
         return o
     }
 }
