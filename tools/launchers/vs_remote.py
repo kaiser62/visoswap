@@ -284,6 +284,11 @@ def tunnel_up():
     if m and not _named: print("VS_QUICK_URL " + m.group(0))
     return True
 
+def ensure_tunnel():
+    # the only place that starts one: a running cloudflared is kept (a second one would share, and truncate, its log)
+    if not pgrep("cloudflared tunnel"):
+        start_tunnel()
+
 def stop_tunnel():
     old = pgrep("cloudflared tunnel")
     for p in old: sh(["kill", p])
@@ -293,8 +298,6 @@ def stop_tunnel():
         if os.path.exists("/proc/" + p): sh(["kill", "-9", p])
     time.sleep(1)
 
-if not pgrep("cloudflared tunnel"):
-    start_tunnel()
 t0 = time.time()
 while time.time() - t0 < CFG["wait"]:
     if local_health(): break
@@ -302,7 +305,7 @@ while time.time() - t0 < CFG["wait"]:
 if not local_health(): print("VS_FAIL start uvicorn not healthy; tail /content/uvicorn.log"); sys.exit(0)
 _named = os.path.isfile(tok)
 # one retry at most, and only the tunnel: uvicorn and the engine workers are fine by now
-if not bring_up_tunnel(start_tunnel, stop_tunnel, tunnel_up, 2, 120, lambda: tunnel_tail(_read_log())):
+if not bring_up_tunnel(ensure_tunnel, stop_tunnel, tunnel_up, 2, 120, lambda: tunnel_tail(_read_log())):
     print("VS_FAIL start tunnel did not connect"); sys.exit(0)
 print("VS_OK start")
 '''

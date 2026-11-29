@@ -616,8 +616,19 @@ time.time = lambda: now[0]
 time.sleep = lambda s: now.__setitem__(0, now[0] + s)
 class R:
     def __init__(self, out=""): self.returncode, self.stdout, self.stderr = 0, out, ""
-subprocess.run = lambda cmd, *a, **k: R("999999" if "pgrep" in cmd else "")
-subprocess.Popen = lambda cmd, *a, **k: print("POPEN " + " ".join(cmd))
+# uvicorn is already up; cloudflared is running only if the test says so, or once the script starts it
+tunnel = [len(sys.argv) > 3 and sys.argv[3] == "running"]
+def fake_run(cmd, *a, **k):
+    if "pgrep" in cmd:
+        return R("999999" if "uvicorn backend.main" in cmd else ("888888" if "cloudflared tunnel" in cmd and tunnel[0] else ""))
+    if list(cmd[:1]) == ["kill"] and "888888" in cmd:
+        tunnel[0] = False
+    return R()
+def fake_popen(cmd, *a, **k):
+    print("POPEN " + " ".join(cmd))
+    if cmd[0] == "cloudflared":
+        tunnel[0] = True
+subprocess.run, subprocess.Popen = fake_run, fake_popen
 shutil.which = lambda n: "/usr/local/bin/" + n
 urllib.request.urlopen = lambda *a, **k: io.BytesIO(b'{"status": "ok"}')
 LOG = ("Registered tunnel connection https://abc-def.trycloudflare.com\n" if connects
@@ -636,14 +647,19 @@ exec(compile(src, "START", "exec"), {"__name__": "__main__"})
 
 @pytest.mark.parametrize("scenario", ["named", "quick", "named-dead"])
 @pytest.mark.parametrize("restart_tunnel", [False, True])
-def test_the_rendered_start_script_runs(tmp_path, scenario, restart_tunnel):
+@pytest.mark.parametrize("before", ["none", "running"])
+def test_the_rendered_start_script_runs(tmp_path, scenario, restart_tunnel, before):
     src = _render_start(restart=False, restart_tunnel=restart_tunnel, wait=1,
                         repo_dir="/nonexistent/repo", token_file="/nonexistent/cf_token")
     (tmp_path / "start.py").write_text(src)
     (tmp_path / "run.py").write_text(RUN_START)
-    p = subprocess.run([sys.executable, str(tmp_path / "run.py"), str(tmp_path / "start.py"), scenario],
+    p = subprocess.run([sys.executable, str(tmp_path / "run.py"), str(tmp_path / "start.py"), scenario, before],
                        capture_output=True, text=True, timeout=60)
     assert "Traceback" not in p.stderr, p.stderr
+    # one cloudflared at a time: a running one is kept unless a restart was asked for; a dead one is retried once
+    kept = before == "running" and not restart_tunnel
+    want = (0 if kept else 1) + (1 if scenario.endswith("dead") else 0)
+    assert p.stdout.count("POPEN cloudflared") == want, p.stdout
     if scenario.endswith("dead"):
         assert "VS_FAIL start tunnel did not connect" in p.stdout and "VS_OK start" not in p.stdout
         assert "<redacted>" in p.stdout and "A1b2A1b2" not in p.stdout
