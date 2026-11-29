@@ -138,6 +138,13 @@ class Settings(BaseSettings):
     require_api_key: bool = Field(
         default=False, validation_alias=AliasChoices("VISOSWAP_REQUIRE_API_KEY")
     )
+    #: Serve the browser UI: `/`, `/mobile`, the docs and the `/url=` shortcut.
+    #: Off = API only. A key then becomes mandatory (see the validator below),
+    #: because a public tunnel with no UI has nothing left but the API, and an
+    #: open API on a GPU box is the whole problem this backend guards against.
+    webui_enabled: bool = Field(
+        default=True, validation_alias=AliasChoices("VISOSWAP_WEBUI")
+    )
     #: Consecutive generator-bind failures across all workers before the project
     #: is failed with a visible error instead of retrying forever (see
     #: backend/workers/generation_worker.py).
@@ -265,6 +272,12 @@ class Settings(BaseSettings):
                 "VISOSWAP_REQUIRE_API_KEY is set but VISOSWAP_API_KEY is empty: "
                 "this backend would be reachable without a key. Set a key, or "
                 "unset VISOSWAP_REQUIRE_API_KEY to allow keyless access."
+            )
+        if not self.webui_enabled and not self.api_key:
+            raise ValueError(
+                "VISOSWAP_WEBUI=off but VISOSWAP_API_KEY is empty: the API would "
+                "be reachable without a key and there is no UI to log into. Set "
+                "a key, or leave the web UI on."
             )
         return self
 
