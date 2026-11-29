@@ -40,7 +40,8 @@ def uvicorn_info():
         try:
             raw = open("/proc/%s/environ" % pid, "rb").read().split(b"\\0")
             e = dict(x.decode(errors="replace").split("=", 1) for x in raw if b"=" in x)
-            info["env"] = {k: e[k] for k in ("GENERATION_CONCURRENCY", "VISOSWAP_PROCESS_WORKERS", "VISOSWAP_PROFILE") if k in e}
+            info["env"] = {k: e[k] for k in ("GENERATION_CONCURRENCY", "VISOSWAP_PROCESS_WORKERS", "VISOSWAP_PROFILE",
+                                             "VISOSWAP_WEBUI") if k in e}
         except Exception:
             pass
         return info
@@ -228,7 +229,7 @@ if not shutil.which("cloudflared"):
         print("VS_FAIL start cloudflared download failed"); sys.exit(0)
 # --- settings: explicit override > running process env > state file from the last launch > defaults.
 # Read BEFORE anything is killed. Only whitelisted, non-secret keys are ever read or printed.
-KEYS = ["GENERATION_CONCURRENCY", "VISOSWAP_PROFILE", "VISOSWAP_PROCESS_WORKERS", "MODELS_SUBSET", "MODELS_VERIFY_MODE", "VISOSWAP_EXTRA_MODELS"]
+KEYS = ["GENERATION_CONCURRENCY", "VISOSWAP_PROFILE", "VISOSWAP_PROCESS_WORKERS", "MODELS_SUBSET", "MODELS_VERIFY_MODE", "VISOSWAP_EXTRA_MODELS", "VISOSWAP_WEBUI"]
 STATE = "/content/visoswap_launch.json"
 prev, src = {}, "defaults"
 for pid in pgrep("uvicorn backend.main"):
@@ -283,6 +284,12 @@ if _kf and os.path.isfile(_kf):
     _key = open(_kf).read().strip()
     if _key: env["VISOSWAP_API_KEY"] = _key
 print("VS_AUTH " + ("required" if env.get("VISOSWAP_API_KEY") else "off"))
+# The mode this process will serve. API only with no key cannot boot (backend refuses),
+# so say it here rather than letting the restart fail with a traceback in uvicorn.log.
+print("VS_WEBUI " + ("off" if env.get("VISOSWAP_WEBUI") == "off" else "on"))
+if env.get("VISOSWAP_WEBUI") == "off" and not env.get("VISOSWAP_API_KEY"):
+    print("VS_ERROR VISOSWAP_WEBUI=off needs an access key: refusing to start an open API", flush=True)
+    raise SystemExit(2)
 _cu = subprocess.run([sys.executable, "-c", "import torch;print((torch.version.cuda or '0').split('.')[0])"], capture_output=True, text=True).stdout.strip()
 # CUDA 12 only (pip-installed cuDNN); on CUDA 13 images torch's own libs are used and extra paths break cuDNN
 libs = [] if _cu != "12" else [p for pat in ("/usr/local/lib/python3*/dist-packages/nvidia/*/lib", "/usr/local/lib/python3*/site-packages/nvidia/*/lib") for p in glob.glob(pat)]
@@ -390,6 +397,8 @@ def merge_settings(prev, src, CFG):
         settings["GENERATION_CONCURRENCY"] = str(CFG["concurrency"])
     if CFG.get("profile") is not None:
         settings["VISOSWAP_PROFILE"] = "1" if CFG["profile"] else "0"
+    if CFG.get("webui") is not None:
+        settings["VISOSWAP_WEBUI"] = "on" if CFG["webui"] else "off"
     settings.setdefault("MODELS_SUBSET", CFG["subset"])
     settings.setdefault("MODELS_VERIFY_MODE", "fast")
     # None = keep what the VM already runs with. "none" (or empty) clears it, and

@@ -554,10 +554,52 @@ def test_merge_settings_precedence():
 def test_settings_overrides_flags_beat_env_file():
     ov = CL.settings_overrides
     p = CL.build_parser().parse_args
-    assert ov(p([]), {}) == {"concurrency": None, "profile": None, "extra_models": None}
-    assert ov(p([]), {"GENERATION_CONCURRENCY": "3", "VISOSWAP_PROFILE": "1"}) == {"concurrency": "3" and 3, "profile": True, "extra_models": None}
-    assert ov(p(["--concurrency", "auto", "--no-profile"]), {"GENERATION_CONCURRENCY": "3", "VISOSWAP_PROFILE": "1"}) == {"concurrency": "auto", "profile": False, "extra_models": None}
+    assert ov(p([]), {}) == {"concurrency": None, "profile": None, "extra_models": None, "webui": None}
+    assert ov(p([]), {"GENERATION_CONCURRENCY": "3", "VISOSWAP_PROFILE": "1"}) == {"concurrency": "3" and 3, "profile": True, "extra_models": None, "webui": None}
+    assert ov(p(["--concurrency", "auto", "--no-profile"]), {"GENERATION_CONCURRENCY": "3", "VISOSWAP_PROFILE": "1"}) == {"concurrency": "auto", "profile": False, "extra_models": None, "webui": None}
     assert ov(p(["--concurrency", "2", "--profile"]), {})["concurrency"] == 2
+
+
+def test_the_webui_flag_beats_the_env_file():
+    ov = CL.settings_overrides
+    p = CL.build_parser().parse_args
+    assert ov(p([]), {"VISOSWAP_WEBUI": "off"})["webui"] is False
+    assert ov(p(["--webui"]), {"VISOSWAP_WEBUI": "off"})["webui"] is True
+    assert ov(p(["--no-webui"]), {"VISOSWAP_WEBUI": "on"})["webui"] is False
+    assert ov(p([]), {})["webui"] is None          # nothing set: keep what the VM runs
+
+
+def test_api_only_without_a_key_is_refused_before_the_vm_is_touched(tmp_path, monkeypatch):
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=SESS)
+    monkeypatch.setenv("VISOSWAP_HOME", str(tmp_path / "h"))
+    touched = []
+    co.step = lambda name, script, timeout, **cfg: touched.append(name) or ""
+    for argv in (["--no-webui"], ["--no-webui", "--no-api-key"]):
+        with pytest.raises(C.LaunchError) as e:
+            CL.launch(CL.build_parser().parse_args(argv + ["--yes", "--no-clipboard"]),
+                      {"VISOSWAP_HOSTNAME": "h.example.org", "CF_TUNNEL_TOKEN": TOKEN},
+                      co.rep, co.run, co, home=tmp_path / "h")
+        assert "--no-webui needs an access key" in str(e.value)
+    assert "start" not in touched
+
+
+def test_restart_with_no_webui_reaches_the_start_step(tmp_path, monkeypatch):
+    # --no-webui used to send `webui` twice into co.step and die with TypeError.
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=SESS)
+    monkeypatch.setenv("VISOSWAP_HOME", str(tmp_path / "h"))
+    key = tmp_path / "api_key"
+    key.write_text("k" * 32)
+    key.chmod(0o600)
+    sent = []
+    orig = co.step
+    co.step = lambda name, script, timeout, **cfg: (sent.append((name, cfg)), orig(name, script, timeout, **cfg))[1]
+    co.health = lambda u: True
+    checked = []
+    monkeypatch.setattr(CL, "check_auth", lambda url, extra, rep, probe=None: checked.append(extra))
+    CL.restart(CL.build_parser().parse_args(["--restart", "--no-webui", "--api-key-file", str(key), "--no-clipboard"]),
+               {"VISOSWAP_HOSTNAME": "h.example.org"}, co.rep, co.run, co)
+    assert next(c for n, c in sent if n == "start")["webui"] is False
+    assert checked[0]["webui"] is False
 
 
 def test_restart_and_launch_pass_preserving_settings(tmp_path, monkeypatch):

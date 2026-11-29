@@ -64,13 +64,22 @@ def load_api_key(args, cfg, rep) -> Optional[str]:
     return key
 
 
-def auth_state(url: str) -> str:
-    """The backend's own report of whether it enforces a key: 'required', 'off' or 'unknown'."""
+def health_state(url: str, field: str) -> str:
+    """One field of the backend's own /api/health: 'auth' -> required|off, 'webui' -> on|off.
+
+    Returns 'unknown' when it cannot be read, which every caller treats as "do not
+    claim success" rather than as a match.
+    """
     try:
         with http_get(url.rstrip("/") + "/api/health", timeout=10) as r:
-            return str(json.loads(r.read(4096)).get("auth", "unknown"))
+            return str(json.loads(r.read(4096)).get(field, "unknown"))
     except Exception:
         return "unknown"
+
+
+def auth_state(url: str) -> str:
+    """The backend's own report of whether it enforces a key: 'required', 'off' or 'unknown'."""
+    return health_state(url, "auth")
 
 
 def check_auth(url: str, want: str, rep) -> None:
@@ -82,6 +91,23 @@ def check_auth(url: str, want: str, rep) -> None:
         raise LaunchError(f"backend reports auth '{got}', expected '{want}'",
                           "the kernel may have cached an old bundle: relaunch with --restart")
     rep.log(f"auth: {got} (confirmed via {url}/api/health)")
+
+
+def check_webui(url: str, want: Optional[bool], rep) -> None:
+    """Confirm an API-only start really has no UI, instead of believing the knob.
+
+    A kernel can keep serving an older bundle, in which case WEBUI_ENABLED was
+    written into a notebook that never ran, and the page would still be open on a
+    backend the user believes is API only.
+    """
+    if not url or want is None:
+        return
+    expected = "on" if want else "off"
+    got = health_state(url, "webui")
+    if got != expected:
+        raise LaunchError(f"backend reports web UI '{got}', expected '{expected}'",
+                          "the kernel may have cached an old bundle: relaunch with --restart")
+    rep.log(f"web UI: {got} (confirmed via {url}/api/health)")
 
 
 # ----------------------------------------------------------------- pure logic
@@ -120,7 +146,7 @@ def decide(state: str, healthy: bool, restart: bool, knobs: bool) -> str:
 
 def inject_notebook(nb: dict, token: str, host: str, concurrency: Optional[int] = None, profile: bool = False,
                     max_minutes: Optional[int] = None, api_key: Optional[str] = None,
-                    extra_models: Optional[str] = None) -> dict:
+                    extra_models: Optional[str] = None, webui: Optional[bool] = None) -> dict:
     """Fill the notebook knobs in a copy (never in the repo file)."""
     if token and not host:
         raise LaunchError("CF_TUNNEL_TOKEN is set but VISOSWAP_HOSTNAME is not", "set VISOSWAP_HOSTNAME in kaggle.env")
@@ -142,6 +168,9 @@ def inject_notebook(nb: dict, token: str, host: str, concurrency: Optional[int] 
         if extra_models and extra_line in new:
             new = new.replace(extra_line, "EXTRA_MODELS = " + repr(extra_models), 1)
             extra_applied = True
+        if webui is not None and "WEBUI_ENABLED = '1'" in new:
+            # The notebook turns this into VISOSWAP_WEBUI for the backend it starts.
+            new = new.replace("WEBUI_ENABLED = '1'", "WEBUI_ENABLED = '%s'" % ("1" if webui else "0"))
         if "GENERATION_CONCURRENCY = 'auto'" in new:
             if concurrency:
                 new = new.replace("GENERATION_CONCURRENCY = 'auto'", f"GENERATION_CONCURRENCY = '{int(concurrency)}'")
@@ -395,9 +424,15 @@ def launch(args, cfg, rep, run, kg: Kaggle, fetch=vs_cf.default_fetch, home=None
     # turning the gate off needs a new kernel too, otherwise --no-api-key silently does nothing
     if getattr(args, "no_api_key", False):
         api_key = None
+    # --no-webui with no key would publish an open API: refuse before pushing a
+    # kernel, not after the GPU has been spent to find out.
+    if getattr(args, "webui", None) is False and not api_key:
+        raise LaunchError(
+            "--no-webui needs an access key: the backend would serve an API with no UI and no key",
+            "pass --api-key-file ~/.visoswap/api_key (mode 600), or leave the web UI on")
     knobs = bool(args.concurrency or args.profile is not None or args.max_minutes is not None or api_key
                  or args.extra_models is not None
-                 or getattr(args, "no_api_key", False))
+                 or getattr(args, "no_api_key", False) or getattr(args, "webui", None) is not None)
     url = url_for(cfg) if cfg.get("TUNNEL_MODE") != "quick" else None
     log_url = f"https://www.kaggle.com/code/{kg.slug}/log"
     st = kg.state()
@@ -440,6 +475,7 @@ def launch(args, cfg, rep, run, kg: Kaggle, fetch=vs_cf.default_fetch, home=None
         raise LaunchError(f"backend did not become healthy within {MAX_BOOT_WAIT_S // 60} min (Cloudflare 1033/502 = tunnel or uvicorn not up yet)",
                           f"read the kernel log: {log_url}")
     check_auth(url, "required" if api_key else None, rep)
+    check_webui(url, getattr(args, "webui", None), rep)
     return finish(args, cfg, url, kg, rep)
 
 
@@ -455,7 +491,7 @@ def build_bundle(cfg, slug, dataset, args, api_key: Optional[str] = None) -> Pat
     nb = inject_notebook(json.loads(NOTEBOOK.read_text()), cfg.get("CF_TUNNEL_TOKEN", "") if cfg.get("TUNNEL_MODE") != "quick" else "",
                          normalize_host(cfg.get("VISOSWAP_HOSTNAME", "")) if cfg.get("TUNNEL_MODE") != "quick" else "",
                          args.concurrency if isinstance(args.concurrency, int) else None, bool(args.profile), args.max_minutes,
-                         api_key, extra_models_choice(args, cfg))
+                         api_key, extra_models_choice(args, cfg), getattr(args, "webui", None))
     d = Path(tempfile.mkdtemp(prefix="visoswap-kaggle-"))
     os.chmod(d, 0o700)
     (d / NOTEBOOK.name).write_text(json.dumps(nb, indent=1, ensure_ascii=False))

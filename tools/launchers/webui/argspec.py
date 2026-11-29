@@ -28,7 +28,7 @@ STDIN_OPS = {"cf-token", "cf-api-token", "kaggle-json", "colab-token"}      # on
 RELAY_OPS = {"login"}                                                        # stdin stays open for prompt answers
 ONLY_FOR = {"kaggle-json": "kaggle", "colab-token": "colab"}
 LOG_SOURCES = {"kaggle": ("kernel",), "colab": ("uvicorn", "tunnel", "deps", "both")}
-START_OPTIONS = {"gpu", "concurrency", "profile", "api_key", "max_minutes"}
+START_OPTIONS = {"gpu", "concurrency", "profile", "api_key", "webui", "max_minutes"}
 GPUS = ("L4", "T4")
 API_KEY_FILE = "api_key"          # fixed name inside the launcher home; never a client-supplied path
 MIN_LINES, MAX_LINES = 10, 1000
@@ -88,6 +88,17 @@ def _start_options(target: str, o: dict) -> List[Tuple[str, Optional[str]]]:
         if k not in ("on", "off"):
             raise ValueError("api_key must be on or off")
         out.append(("--api-key-file" if k == "on" else "--no-api-key", API_KEY_FILE if k == "on" else None))
+    w = o.get("webui")
+    if w not in (None, "", "keep"):
+        if w not in ("on", "off"):
+            raise ValueError("webui must be on or off")
+        # API only removes the browser surface, so the key is the only door left.
+        # Refuse the pair rather than start an open API on a GPU box.
+        if w == "off" and o.get("api_key") == "off":
+            raise ValueError("webui off needs the access key: set api_key to on")
+        out.append(("--webui" if w == "on" else "--no-webui", None))
+        if w == "off" and o.get("api_key") in (None, "", "keep"):
+            out.append(("--api-key-file", API_KEY_FILE))
     m = o.get("max_minutes")
     if m not in (None, ""):
         if target != "kaggle" or isinstance(m, bool) or not isinstance(m, int) or not 0 <= m <= 720:

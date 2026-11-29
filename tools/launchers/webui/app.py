@@ -54,7 +54,7 @@ COLAB_EXPORT_CMD = "security find-generic-password -s google-colab-cli -a oauth_
 CHECK_FIELDS = ("id", "service", "state", "detail", "fix", "runnable", "blocking")
 RESULT_FIELDS = ("ok", "state", "healthy", "url", "mobile_url", "summary", "error", "next", "session", "gpu", "kernel",
                  "configured", "log_url", "tunnel", "quota", "lines", "started_at", "started_source", "uptime_s", "settings",
-                 "login_required", "sha", "uvicorn")
+                 "login_required", "sha", "uvicorn", "webui")
 MAX_LINES = 2000
 JOB_QUIET_S = 300            # a running job silent this long is flagged on its card
 STATUS_TTL = 20.0

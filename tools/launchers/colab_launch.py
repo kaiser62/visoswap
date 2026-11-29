@@ -674,6 +674,15 @@ def auth_state(url: str) -> str:
         return "unknown"
 
 
+def health_state(url: str, field: str) -> str:
+    from vs_common import http_get
+    try:
+        with http_get(url.rstrip("/") + "/api/health", timeout=10) as r:
+            return str(json.loads(r.read(4096)).get(field, "unknown"))
+    except Exception:
+        return "unknown"
+
+
 def check_auth(url: str, extra: dict, rep, probe=None):
     want = "required" if extra.get("api_key_set") else "off" if extra.get("api_key_remove") else None
     if not want or not url:
@@ -682,6 +691,14 @@ def check_auth(url: str, extra: dict, rep, probe=None):
     if got != want:
         raise LaunchError(f"backend reports auth '{got}', expected '{want}'", "run --restart, then check --logs uvicorn")
     rep.log(f"auth: {got} (confirmed via {url}/api/health)")
+    # API only is a promise about the browser surface; check it, do not assume the
+    # restart picked up the setting.
+    if extra.get("webui") is False:
+        mode = health_state(url, "webui")
+        if mode != "off":
+            raise LaunchError(f"backend reports web UI '{mode}', expected 'off'",
+                              "run --restart; the VM keeps serving the old process otherwise")
+        rep.log(f"web UI: off (confirmed via {url}/api/health)")
 
 
 def settings_overrides(args, cfg) -> dict:
@@ -691,7 +708,9 @@ def settings_overrides(args, cfg) -> dict:
         conc = int(conc) if conc.isdigit() else None
     prof = args.profile if args.profile is not None else {"1": True, "0": False}.get(cfg.get("VISOSWAP_PROFILE", ""))
     extra = args.extra_models if args.extra_models is not None else (cfg.get("VISOSWAP_EXTRA_MODELS") or None)
-    return {"concurrency": conc, "profile": prof, "extra_models": extra}
+    flag = getattr(args, "webui", None)
+    webui = flag if flag is not None else {"on": True, "off": False}.get(cfg.get("VISOSWAP_WEBUI", ""))
+    return {"concurrency": conc, "profile": prof, "extra_models": extra, "webui": webui}
 
 
 def preflight(args, cfg, rep, run, co: Colab):
@@ -843,8 +862,13 @@ def launch(args, cfg, rep, run, co: Colab, fetch=vs_cf.default_fetch, home=None)
     quick = cfg.get("TUNNEL_MODE") == "quick"
     url = None if quick else resolve_url(cfg, probe)
     healthy = bool(url and co.health(url))
-    knobs = args.concurrency is not None or args.profile is not None or args.extra_models is not None
+    knobs = args.concurrency is not None or args.profile is not None or args.extra_models is not None or args.webui is not None
     # an explicit key change, or a configured key the running backend does not enforce, needs a uvicorn restart
+    if args.webui is False and (getattr(args, "no_api_key", False)
+                                or not (getattr(args, "api_key_file", None) or cfg.get("VISOSWAP_API_KEY_FILE"))):
+        raise LaunchError(
+            "--no-webui needs an access key: the VM would serve an API with no UI and no key",
+            "pass --api-key-file ~/.visoswap/api_key (mode 600), or leave the web UI on")
     key_change = bool(getattr(args, "api_key_file", None) or getattr(args, "no_api_key", False)
                       or (cfg.get("VISOSWAP_API_KEY_FILE") and healthy and auth_state(url) != "required"))
     knobs = knobs or key_change
@@ -879,6 +903,7 @@ def launch(args, cfg, rep, run, co: Colab, fetch=vs_cf.default_fetch, home=None)
     code_changed = "VS_CHANGED 1" in (repo_out or "")
     extra = apply_api_key(args, cfg, rep, co)
     co.stage = "start"
+    overrides = settings_overrides(args, cfg)
     out = co.step("start", vs_remote.START, START_TIMEOUT_S, restart=bool(args.restart or code_changed or knobs), **overrides, **extra)
     if run.dry_run:
         return {"ok": True, "state": "dry-run", "summary": "dry run complete", "url": url}
@@ -891,7 +916,7 @@ def launch(args, cfg, rep, run, co: Colab, fetch=vs_cf.default_fetch, home=None)
     if not wait_until(lambda: co.health(url), 300, 10, co.sleep, co.clock, lambda w: rep.log(f"[{w:4d}s] waiting for {url}")):
         raise LaunchError("backend is up inside Colab but not reachable through the tunnel (Cloudflare 1033/502)",
                           "check the tunnel with --logs tunnel; the token or ingress (http://localhost:8000) may be wrong")
-    check_auth(url, extra, rep)
+    check_auth(url, {**extra, "webui": overrides["webui"]}, rep)
     return finish(args, url, rep)
 
 
@@ -1005,7 +1030,7 @@ def restart(args, cfg, rep, run, co: Colab) -> dict:
     co.stage = "public_url"
     if not wait_until(lambda: co.health(url), 300, 10, co.sleep, co.clock, lambda w: rep.log(f"[{w:4d}s] waiting for {url}")):
         raise LaunchError("restarted, but the public URL is not healthy (Cloudflare 1033/502)", "run --logs both")
-    check_auth(url, extra, rep)
+    check_auth(url, {**extra, "webui": overrides["webui"]}, rep)
     return finish(args, url, rep)
 
 

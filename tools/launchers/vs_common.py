@@ -271,7 +271,7 @@ def merge_env_file(path: Path, updates: Dict[str, str], overwrite: bool = False)
 ENV_KEYS = ("CF_TUNNEL_TOKEN", "VISOSWAP_HOSTNAME", "CF_TUNNEL_NAME", "CF_ZONE", "CF_API_TOKEN", "CF_ACCOUNT_ID",
             "KAGGLE_KERNEL", "KAGGLE_BIN", "KAGGLE_DATASET", "COLAB_BIN", "COLAB_SESSION", "COLAB_GPU",
             "VISOSWAP_REF", "CLOUDFLARED_BIN", "GENERATION_CONCURRENCY", "VISOSWAP_PROFILE",
-            "VISOSWAP_EXTRA_MODELS")
+            "VISOSWAP_EXTRA_MODELS", "VISOSWAP_WEBUI")
 
 
 def load_config(target: str, environ: Optional[dict] = None, home: Optional[Path] = None) -> Dict[str, str]:
@@ -491,6 +491,9 @@ def common_args(ap, target: str) -> None:
                    help="also download these models, comma separated (e.g. GFPGANv1.4,FaceLandmark5); 'none' clears (default: keep what is configured/running)")
     o.add_argument("--profile", action=argparse.BooleanOptionalAction, default=None,
                    help="per-stage timing logs on/off (--no-profile); default: keep what is configured/running, else off")
+    o.add_argument("--webui", action=argparse.BooleanOptionalAction, default=None,
+                   help="serve the browser UI on/off (--no-webui = API only, which needs the access key); "
+                        "default: keep what is configured/running, else on")
     o.add_argument("--tunnel", choices=("auto", "named", "quick"), default="auto",
                    help="auto: named Cloudflare tunnel if configured/provisionable, else trycloudflare quick tunnel")
 

@@ -110,14 +110,22 @@ elif "--status" in args:
     elif target == "kaggle":
         state = {"queued": "QUEUED", "down": "MISSING"}.get(force) or ("RUNNING" if up else "MISSING")
         run = state == "RUNNING"
+        # The dashboard proxies the backend's own health, but fake mode has no backend,
+        # so report the mode here: the card's Web UI row and the /mobile link use it.
+        off = "--no-webui" in st.get("flags", [])
         out(t="result", ok=True, state=state, healthy=run, url=url if run else url, kernel="fakeuser/visoswap-studio", configured=True,
+            webui=("off" if off else "on") if run else None,
             started_at=(st.get("t", now) if run else None), started_source="fake lastRunTime" if run else "", summary=f"fake kernel: {state}")
     else:
         state = {"session_only": "SESSION_ONLY", "down": "NO_SESSION"}.get(force) or ("RUNNING" if up else "NO_SESSION")
         run = state == "RUNNING"
         gpu = {"L4": "NVIDIA L4", "T4": "Tesla T4"}.get(st.get("gpu", "L4"), "NVIDIA L4")
+        # Same reason as the kaggle branch: fake mode has no backend to ask, so the
+        # recorded flags are the only record of the mode this session was started in.
+        off = "--no-webui" in st.get("flags", [])
         out(t="result", ok=True, state=state, healthy=run, url=url, session="l4" if state != "NO_SESSION" else None, gpu=gpu if state != "NO_SESSION" else None,
             uptime_s=int(now - st.get("t", now)) if run else None, settings={"VISOSWAP_PROCESS_WORKERS": "1", "GENERATION_CONCURRENCY": st.get("conc", "3")} if state != "NO_SESSION" else {},
+            webui=("off" if off else "on") if run else None,
             configured=True, summary=f"fake session: {state}")
 elif "--down" in args:
     out(t="step", msg="stopping (fake)")
@@ -145,4 +153,6 @@ else:
         out(t="step" if i == 0 else "log", msg=f"fake step {i} FAKE_TOKEN=eyJhbGciOiJIUzI1NiJ9abcdefghijklmnop")
         time.sleep(0.3)
     save({"state": "RUNNING", "t": time.time(), "flags": [a for a in args if a not in ("--json",)], "gpu": val("--gpu", "L4"), "conc": val("--concurrency", "3")})
-    out(t="result", ok=True, state="RUNNING", healthy=True, url=url, mobile_url=url + "/mobile")
+    out(t="result", ok=True, state="RUNNING", healthy=True, url=url,
+        mobile_url=None if "--no-webui" in args else url + "/mobile",
+        webui="off" if "--no-webui" in args else "on")
