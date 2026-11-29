@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, Request, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
@@ -106,10 +106,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     await db.connect()
     log.info(
-        "started | data_dir=%s backend=%s ffmpeg=%s yt-dlp=%s auth=%s",
+        "started | data_dir=%s backend=%s ffmpeg=%s yt-dlp=%s auth=%s webui=%s",
         settings.data_dir, settings.default_backend,
         ffmpeg_available(), ytdlp_available(),
         "required" if settings.api_key else "off",
+        "on" if settings.webui_enabled else "off (API only)",
     )
     if not ffmpeg_available():
         log.warning("ffmpeg/ffprobe not on PATH — frame extraction will fail")
@@ -160,6 +161,13 @@ def create_app() -> FastAPI:
         title="Predictive Video Frame Transformer",
         version="1.0.0",
         lifespan=lifespan,
+        # API-only mode: the schema browser is part of the web UI, so it is
+        # unregistered rather than merely key-gated. A keyless caller gets the
+        # middleware's 401 either way; a keyed one gets a 404 because the routes
+        # genuinely do not exist here.
+        docs_url="/docs" if settings.webui_enabled else None,
+        redoc_url="/redoc" if settings.webui_enabled else None,
+        openapi_url="/openapi.json" if settings.webui_enabled else None,
     )
 
     # Added before CORS: the last middleware added is outermost, so CORS stays
@@ -172,6 +180,18 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    def _refuse_without_webui() -> None:
+        """API-only mode: the browser surface does not exist, so it 404s.
+
+        An explicit check rather than conditionally registered routes, so the
+        answer is stable and the routes stay greppable. `/url=` is included
+        because its redirect target is `/?project=…`, which no longer exists —
+        leaving the shortcut alive would only create an orphan project row.
+        """
+        if settings.webui_enabled:
+            return
+        raise HTTPException(status_code=404, detail="web UI disabled")
 
     @app.exception_handler(cache.UnsafePathError)
     async def _unsafe_path(request: Request, exc: cache.UnsafePathError) -> JSONResponse:
@@ -186,6 +206,7 @@ def create_app() -> FastAPI:
             "default_backend": settings.default_backend,
             "concurrency": settings.generation_concurrency,
             "auth": "required" if auth.auth_required() else "off",
+            "webui": "on" if settings.webui_enabled else "off",
             "version": app.version,
             # Cheapest possible capability signal: a client decides whether to
             # batch frames or ask for preview sizes from this list, so an older
@@ -208,6 +229,7 @@ def create_app() -> FastAPI:
         and the browser must not sit on a dead socket. The UI polls the project
         until `has_video` flips, so the redirect can land immediately.
         """
+        _refuse_without_webui()
         url = target.lstrip("=")
         if request.url.query:
             url = f"{url}?{request.url.query}"
@@ -221,6 +243,7 @@ def create_app() -> FastAPI:
         Registered before the static mount, so `/` with no `url` still has to
         serve the UI itself rather than falling through to it.
         """
+        _refuse_without_webui()
         if url:
             return await _open(url)
         index = FRONTEND_DIST / "index.html"
@@ -265,6 +288,7 @@ def create_app() -> FastAPI:
     @app.get("/mobile/", include_in_schema=False)
     @app.get("/mobile/{subpath:path}", include_in_schema=False)
     async def mobile_root(subpath: str = "") -> Response:
+        _refuse_without_webui()
         index = FRONTEND_DIST / "index.html"
         if index.is_file():
             return FileResponse(index)
@@ -274,7 +298,7 @@ def create_app() -> FastAPI:
 
     # Serve the built frontend when it exists (single-container deployment).
     # `/` itself is handled above so `?url=` can be intercepted.
-    if FRONTEND_DIST.is_dir():
+    if FRONTEND_DIST.is_dir() and settings.webui_enabled:
         app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True), name="ui")
 
     return app
