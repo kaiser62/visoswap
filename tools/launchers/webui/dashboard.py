@@ -117,6 +117,14 @@ class Cache:
         e = self.d.get(key)
         return (e["v"], time.time() - e["t"]) if e and e["v"] is not None else None
 
+    def put(self, key: str, value: Any) -> None:
+        """Store a value we already know, as stale: it is served at once while the next get() fetches the full one.
+        A refresh already running describes an older state: its result is discarded."""
+        with self.lock:
+            e = self.d.setdefault(key, {"v": None, "t": 0.0, "run": None, "gen": 0})
+            e["gen"] += 1
+            e["v"], e["t"], e["run"] = value, 0.0, None
+
     def drop(self, key: str, keep_value: bool = True) -> None:
         """keep_value=True: stale-while-revalidate (TTL expiry). keep_value=False: the caller mutated the
         world, so the old value must not be shown at all -- callers see pending and poll."""

@@ -15,6 +15,7 @@ VISOSWAP_REF=master, COLAB_BIN). See docs/launchers.md.
 from __future__ import annotations
 
 import argparse
+import base64
 import contextlib
 import json
 import os
@@ -24,6 +25,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -40,6 +42,8 @@ REMOTE_REPO = "/content/visoswap"
 REMOTE_TOKEN = "/content/cf_token"
 # Worst case inside START: cloudflared 3 x 105 s, backend wait 240 s, two tunnel tries of 120 s. Keep this above it.
 START_TIMEOUT_S = 1000
+START_POLL_S = 20              # how long one poll waits on the VM for the start job
+START_EXEC_S = 45              # a lost `colab exec` costs this plus 60 s, so keep it short
 REMOTE_API_KEY = "/content/api_key"      # VISOSWAP_API_KEY for uvicorn; no file = auth off
 API_KEY_BAD = re.compile(r'[\s;,"\\]')
 RETRY_INTERVAL_S = 30
@@ -274,10 +278,14 @@ class Colab:
         self._check_max_wait(t0, max_wait)
         self.sleep(RETRY_INTERVAL_S)
 
-    def remote(self, name: str, script: str, timeout: int, **cfg) -> str:
+    def _remote_cfg(self, cfg: dict) -> dict:
         base = dict(repo_dir=REMOTE_REPO, token_file=REMOTE_TOKEN, api_key_file=REMOTE_API_KEY, ref=self.ref, repo_url=REPO_URL, subset="default",
                     restart=False, restart_tunnel=False, profile=None, concurrency=None, extra_models=None, wait=240, which=["uvicorn", "tunnel"], lines=60)
         base.update(cfg)
+        return base
+
+    def remote(self, name: str, script: str, timeout: int, **cfg) -> str:
+        base = self._remote_cfg(cfg)
         d = Path(tempfile.mkdtemp(prefix="visoswap-colab-"))
         f = d / f"{name}.py"
         try:
@@ -289,7 +297,7 @@ class Colab:
         if r.skipped:
             return ""
         for line in r.out.splitlines()[-25:]:
-            if name not in ("probe", "logs") and line.strip():
+            if name not in ("probe", "logs", "start") and line.strip():      # start() logs its own new lines
                 self.rep.log(line[:200])
         return r.out
 
@@ -325,8 +333,11 @@ class Colab:
             th.join(5)
 
     def step(self, name: str, script: str, timeout: int, **cfg):
-        with self._heartbeat(name):
-            out = self.remote(name, script, timeout, **cfg)
+        if name == "start":
+            out = self._start(script, timeout, **cfg)
+        else:
+            with self._heartbeat(name):
+                out = self.remote(name, script, timeout, **cfg)
         if self.run.dry_run:
             return out
         ok, why = markers(out, name)
@@ -335,6 +346,38 @@ class Colab:
                 self._show_start_log()
             raise LaunchError(f"remote step '{name}' failed: {why}", f"see `colab_launch.py --logs`, then re-run (every step is idempotent)")
         return out
+
+    def _start(self, script: str, limit: int, **cfg) -> str:
+        """Run START as a detached job on the VM and watch it with short execs. A lost exec is just polled again: the
+        run id stops a second job. -> everything the job printed, ending with its VS_OK / VS_FAIL marker."""
+        job = base64.b64encode(vs_remote.render(script, **self._remote_cfg(cfg)).encode()).decode()
+        run_id, t0, seen, acked, self._drops = uuid.uuid4().hex, self.clock(), [], False, 0
+        while True:
+            try:
+                out = self._poll("start", vs_remote.START_RUN, START_EXEC_S, run_id=run_id, job=job, poll=START_POLL_S, seen=len(seen))
+            except LaunchError as exc:
+                self._show_start_log()
+                what = "lost contact while the backend was starting" if acked else "the VM never confirmed that startup began"
+                raise LaunchError(f"remote step 'start' failed: {what} ({POLL_DROPS} calls without an answer)", exc.next_action)
+            if self.run.dry_run:
+                return out
+            if out is not None:
+                if not acked:
+                    acked = True
+                    self.rep.log("start: the VM confirmed that startup began")
+                for line in out.splitlines():
+                    if line.startswith("VS_LINE "):
+                        seen.append(line[len("VS_LINE "):])
+                        self.rep.log(seen[-1][:200])
+                end = re.search(r"^VS_(OK|FAIL) start\b.*$", out, re.M)
+                if end:
+                    return "\n".join(seen + [end.group(0)])
+            if self.clock() - t0 > limit:
+                self._show_start_log()
+                raise LaunchError(f"remote step 'start' failed: no result after {int(limit // 60)} min",
+                                  "see `colab_launch.py --logs start`, then launch again (every step is idempotent)")
+            if out is not None:
+                self.sleep(3)
 
     def _show_start_log(self):
         """Best effort: how far START got on the VM, shown now because the VM is gone once it is stopped."""
@@ -750,6 +793,7 @@ def restart_tunnel_only(co: Colab, rep, cfg, probe: dict, refresh: bool = False)
 
 def finish(args, url, rep) -> dict:
     save_url("colab", url, rep, args.dry_run, not (args.no_clipboard or args.json))
+    rep.log(f"READY: the backend answers at {url}")
     return {"ok": True, "state": "RUNNING", "healthy": True, "url": url, "mobile_url": url + "/mobile"}
 
 
@@ -776,6 +820,12 @@ def status(args, cfg, rep, run, co: Colab) -> dict:
     try:
         probe = co.probe()
     except LaunchError as exc:
+        url = public_url(cfg)
+        if url and co.health(url):
+            # one lost `colab exec` must not hide a backend that is serving: the app offers it only when healthy
+            return {"ok": True, "state": "RUNNING", "healthy": True, "url": url, "session": co.session, "gpu": d.get("hardware"),
+                    "settings": {}, "configured": True, "probe_failed": True,
+                    "summary": f"session {co.session}: public healthy; the VM did not answer the status probe"}
         # A stopped or disconnected runtime cannot answer the probe. That used to fail the whole
         # status call, which the dashboard rendered as `error` — a scary red card for a backend
         # that is simply not running. Report the truth instead: the session is listed, but
@@ -887,6 +937,9 @@ def logs(args, co: Colab) -> dict:
     co.session = d["session"]
     out = co.remote("logs", vs_remote.LOGS, 120, which=["start", "uvicorn", "tunnel"] if args.logs == "both" else [args.logs], lines=args.lines)
     lines = [l[:500] for l in out.splitlines() if not l.startswith("VS_")]
+    if not co.run.dry_run and "VS_OK logs" not in out:
+        why = (out.strip().splitlines() or ["no output"])[-1][:120]
+        return {"ok": False, "lines": lines, "error": f"could not read the logs: the VM did not answer ({why})", "next": "try again"}
     if not getattr(args, "json", False):
         for line in lines:
             co.rep.log(line[:300])

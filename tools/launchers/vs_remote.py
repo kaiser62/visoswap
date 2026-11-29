@@ -332,6 +332,38 @@ if not bring_up_tunnel(ensure_tunnel, stop_tunnel, tunnel_up, 2, 120, lambda: tu
 print("VS_OK start")
 '''
 
+# `colab exec` sometimes never delivers a script, or loses its reply. So START runs as a detached job and this short
+# script starts it and watches it. The run id makes a re-sent poll safe: one job per id, whatever got lost.
+START_RUN = HEADER + '''
+import base64
+JOB = "/content/start_job.py"; JOB_LOG = "/content/start_job.log"; JOB_ID = "/content/start_job.id"
+def read(p):
+    return open(p, errors="replace").read() if os.path.exists(p) else ""
+if read(JOB_ID) != CFG["run_id"]:
+    for p in pgrep(JOB):                       # a job left by an earlier launch: its settings are stale
+        try: os.killpg(int(p), 9)              # uvicorn and cloudflared run in sessions of their own and survive
+        except Exception: sh(["kill", "-9", p])
+    open(JOB, "w").write(base64.b64decode(CFG["job"]).decode())
+    subprocess.Popen([sys.executable, "-u", JOB], stdin=subprocess.DEVNULL, stdout=open(JOB_LOG, "w"), stderr=subprocess.STDOUT, start_new_session=True)
+    open(JOB_ID, "w").write(CFG["run_id"])
+    print("start job started")
+t0 = time.time()
+while pgrep(JOB) and time.time() - t0 < CFG["poll"]:
+    time.sleep(2)
+running = pgrep(JOB)                           # asked before the log is read, so a finished job's log is complete
+lines = read(JOB_LOG).split("\\n")[:-1]          # whole lines only
+print("VS_ACK start")
+for line in lines[CFG["seen"]:]:
+    print("VS_LINE " + line)
+if running:
+    print("VS_PENDING start")
+elif "VS_OK start" in lines:
+    print("VS_OK start")
+else:
+    why = [l[len("VS_FAIL start "):] for l in lines if l.startswith("VS_FAIL start ")]
+    print("VS_FAIL start " + (why[-1] if why else "the start job ended without a result: " + (lines[-1] if lines else "no output"))[:160])
+'''
+
 LOGS = HEADER + '''
 for name in CFG["which"]:
     p = "/content/%s.log" % name

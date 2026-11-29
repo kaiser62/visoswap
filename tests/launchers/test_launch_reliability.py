@@ -762,3 +762,88 @@ def test_a_failed_start_shows_how_far_the_vm_got(tmp_path, monkeypatch):
     with pytest.raises(C.LaunchError, match="remote step 'start' failed"):
         co.step("start", vs_remote.START, 1)
     assert "VM 10:00:00 downloading cloudflared" in seen
+
+
+# =========== START as a polled job: a lost `colab exec` must not hang or repeat the start
+FAKE_JOB = vs_remote.HEADER + '''
+import sys, time
+open(CFG["repo_dir"] + "/runs", "a").write("run\\n")
+print("10:00:00 start script running", flush=True)
+time.sleep(1)
+print("VS_QUICK_URL https://abc-def.trycloudflare.com", flush=True)
+print(CFG.get("profile") or "VS_OK start", flush=True)
+'''
+
+
+def _vm(tmp_path, monkeypatch, drops=()):
+    """The real START_RUN script, run locally with /content moved to tmp. `drops` per call: "lost" never reaches the VM,
+    "mute" runs but its reply is lost."""
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ROW)
+    logs, plan, calls_made = [], list(drops), []
+    monkeypatch.setattr(co.rep, "log", logs.append)
+
+    def remote(name, script, timeout, **cfg):
+        if name == "logs":
+            return "--- /content/start.log\nVS_OK logs"
+        mode = plan.pop(0) if plan else "ok"
+        calls_made.append(mode)
+        if mode == "lost":
+            return "[timed out]"
+        src = vs_remote.render(script, **co._remote_cfg(cfg)).replace('"/content/', f'"{tmp_path}/')
+        out = subprocess.run([sys.executable, "-c", src], capture_output=True, text=True, timeout=60).stdout
+        return "[timed out]" if mode == "mute" else out
+    monkeypatch.setattr(co, "remote", remote)
+    monkeypatch.setattr(CL, "START_POLL_S", 3)
+    return co, logs, calls_made
+
+
+@pytest.mark.parametrize("drops", [(), ("lost",), ("mute",), ("lost", "mute", "lost")])
+def test_a_lost_start_exec_is_polled_again_and_starts_one_job(tmp_path, monkeypatch, drops):
+    co, logs, _ = _vm(tmp_path, monkeypatch, drops)
+    out = co.step("start", FAKE_JOB, 600, repo_dir=str(tmp_path))
+    assert out.splitlines()[-1] == "VS_OK start" and "VS_QUICK_URL https://abc-def.trycloudflare.com" in out
+    assert (tmp_path / "runs").read_text() == "run\n"                      # one job, whatever got lost
+    assert logs.count("start: the VM confirmed that startup began") == 1
+    assert logs.count("10:00:00 start script running") == 1                # each job line is shown once
+
+
+def test_a_second_start_step_runs_a_new_job(tmp_path, monkeypatch):
+    co, logs, _ = _vm(tmp_path, monkeypatch)
+    co.step("start", FAKE_JOB, 600, repo_dir=str(tmp_path))
+    co.step("start", FAKE_JOB, 600, repo_dir=str(tmp_path))
+    assert (tmp_path / "runs").read_text() == "run\nrun\n"
+
+
+def test_a_failed_start_job_reports_its_reason(tmp_path, monkeypatch):
+    co, logs, _ = _vm(tmp_path, monkeypatch)
+    with pytest.raises(C.LaunchError, match="remote step 'start' failed: tunnel did not connect"):
+        co.step("start", FAKE_JOB, 600, repo_dir=str(tmp_path), profile="VS_FAIL start tunnel did not connect")
+
+
+def test_a_start_that_is_never_acknowledged_gives_up_early(tmp_path, monkeypatch):
+    co, logs, made = _vm(tmp_path, monkeypatch, ["lost"] * 20)
+    with pytest.raises(C.LaunchError, match="never confirmed that startup began") as e:
+        co.step("start", FAKE_JOB, 600, repo_dir=str(tmp_path))
+    assert len(made) == CL.POLL_DROPS and CL.history_category(str(e.value)) == "start"
+    assert not (tmp_path / "runs").exists()
+    assert CL.POLL_DROPS * (CL.START_EXEC_S + 60 + 10) < CL.START_TIMEOUT_S
+
+
+@pytest.mark.parametrize("healthy,state", [(True, "RUNNING"), (False, "SESSION_ONLY")])
+def test_status_with_a_silent_probe_trusts_the_public_url(tmp_path, monkeypatch, healthy, state):
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ROW)
+
+    def silent(*a, **k):
+        raise C.LaunchError("could not query the Colab session: [timed out]")
+    monkeypatch.setattr(co, "probe", silent)
+    monkeypatch.setattr(co, "health", lambda url: healthy)
+    res = CL.status(None, {"VISOSWAP_HOSTNAME": "h.example.org"}, co.rep, co.run, co)
+    assert (res["state"], res["healthy"], res["probe_failed"]) == (state, healthy, True)
+
+
+@pytest.mark.parametrize("reply,ok", [("--- /content/start.log\nhello\nVS_OK logs", True), ("[timed out]", False)])
+def test_logs_that_never_arrived_are_not_ok(tmp_path, monkeypatch, reply, ok):
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ROW)
+    monkeypatch.setattr(co, "remote", lambda *a, **k: reply)
+    res = CL.logs(type("A", (), {"logs": "start", "lines": 5, "json": True})(), co)
+    assert res["ok"] is ok

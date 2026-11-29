@@ -350,8 +350,22 @@ def start_job(target: str, action: str, options: Optional[dict] = None, confirm:
             # a read-only action (status/check/quota) never changes the world; a successful start/stop/login
             # does, so its pre-job status is worthless and must not linger as "stale but visible"
             drop_caches(target, quota=True, mutated=bool((job.get("result") or {}).get("ok")) and action not in READONLY_ACTIONS)
+            if action in ("launch", "start", "restart"):
+                _seed_status(st, target, job.get("result") or {})
     threading.Thread(target=work, daemon=True).start()
     return jid
+
+
+def _seed_status(st, target: str, r: dict) -> None:
+    """A start that ends healthy already knows the state. Show it at once: the app offers the backend only on a
+    healthy card, and a fresh --status can take minutes."""
+    if not (r.get("ok") and r.get("healthy") and r.get("url") and str(r.get("state")).upper() == "RUNNING"):
+        return
+    try:
+        health = D.fetch_health_detail(r["url"], fake=FAKE)
+        st.cache.put(f"status:{target}", {**r, "health_detail": health, "ts": time.time()})
+    except Exception:
+        pass
 
 
 # --------------------------------------------------------------------------- app

@@ -1,5 +1,5 @@
 """Dashboard additions: launcher flags (--quota, --logs, --kaggle-json-stdin, --colab-token-stdin) and the web UI endpoints."""
-import json, os, pathlib, subprocess, sys
+import json, os, pathlib, subprocess, sys, time
 from pathlib import Path
 from types import SimpleNamespace
 import pytest
@@ -896,3 +896,26 @@ def test_logs_endpoint_includes_the_log_url(tmp_path, monkeypatch):
     assert r["log_url"] == "https://www.kaggle.com/code/fakeuser/visoswap-studio", r
     # the job log has no platform page, so no link is offered
     assert c.get("/api/logs/kaggle/job?lines=20").json()["log_url"] == ""
+
+
+def test_a_healthy_start_shows_healthy_at_once_without_a_new_status_probe(tmp_path, monkeypatch):
+    A = _webui_module(tmp_path, monkeypatch)
+    release = threading.Event()
+    result = {"ok": True, "state": "RUNNING", "healthy": True, "url": "https://h.example.org"}
+
+    def fake_launcher(target, op, *a, **k):
+        if op == "status":
+            release.wait(10)                      # a real --status can take minutes
+        return dict(result)
+    monkeypatch.setattr(A, "run_launcher", fake_launcher)
+    monkeypatch.setattr(A.D, "fetch_health_detail", lambda url, fake=False: {"auth": "off", "concurrency": 3})
+    jid = A.start_job("colab", "start", {})
+    st = A.state()
+    for _ in range(200):
+        if "colab" not in st.busy and st.cache.peek("status:colab"):
+            break
+        time.sleep(0.02)
+    data, age, pending, busy = A._status("colab", force=True, block=False)
+    card = A.D.compose_target("colab", data, data.get("health_detail"), st.store.get("colab"), None, time.time())
+    assert st.jobs[jid]["state"] == "done" and (card["state"], card["healthy"], card["url"]) == ("healthy", True, "https://h.example.org")
+    release.set()
