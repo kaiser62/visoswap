@@ -21,7 +21,7 @@ Two separate launchers start the VisoSwap backend on a free cloud GPU and print 
 is the result; used by the web UI) - `--tunnel auto|named|quick` - `--concurrency N|auto` - `--profile/--no-profile` -
 `--no-clipboard`. Kaggle: `--max-minutes N`, `--accelerator t4x2|p100|<raw>`, `--models-dir`.
 Colab: `--ref <branch|tag|sha>`, `--gpu L4|T4|...` (new sessions only; **default L4**), `--session NAME` (default: the GPU name, e.g. `l4`), `--max-wait SECONDS`,
-`--logs [uvicorn|tunnel|both]`, `--refresh-token`. `--api-key-file PATH` / `--no-api-key`: require (or drop) the shared access key
+`--logs [start|uvicorn|tunnel|deps|both]`, `--refresh-token`. `--api-key-file PATH` / `--no-api-key`: require (or drop) the shared access key
 (`VISOSWAP_API_KEY`). The file must be mode 600; it is uploaded to `/content/api_key` (600) and read by the start
 script straight into the uvicorn environment, never into argv, logs or the state file. Setting or removing it restarts
 uvicorn, and the launcher then confirms `/api/health` reports `auth` as expected. `VISOSWAP_API_KEY_FILE` in
@@ -148,6 +148,7 @@ a GPU with retries every 30 s up to `--max-wait` (re-checking `colab sessions` a
 | Colab `[?] <endpoint>` session, `Session '?' not found` | that session was started on **another machine**, so this machine has no local record of it and cannot `exec`/`stop` it. Start and stop a session from the same machine: use the machine that started it, or end it in Colab in the browser (Runtime > Manage sessions), then launch again. The launcher never adopts it, never asks for a second GPU because of it, and `--status` only probes the public URL (`orphan: true`) |
 | `could not list Colab sessions` | `colab sessions` failed (crash, network, timeout): the list is **unknown**, not empty. The launcher retries 3 times, 5 s apart, and then stops; while the list is unknown it never requests a GPU and never claims there is none. Check the network and `colab sessions` in a terminal |
 | `the stop was not confirmed` | `colab stop` exits 0 even when it did nothing. The launcher re-lists up to 3 times, 5 s apart, and only reports a stop when the session's endpoint **and** name are gone. If it says this, the GPU may still be billing: check Colab > Runtime > Manage sessions |
+| `remote step 'start' failed: no completion marker` | the step ran out of time or crashed. The launcher then prints `/content/start.log` from the VM (also `--logs start`): the last line is how far it got. No such file means the script never ran. The `cloudflared` download is limited to 3 tries of 105 s at most. The GPU keeps running: Stop it if you do not retry |
 | `tunnel did not connect` | the cloudflared process ran but never registered. The launcher restarts cloudflared once, then prints the last 5 tunnel log lines with token-like runs redacted. `--logs tunnel` for more; the token itself is never printed |
 
 ### Launch history

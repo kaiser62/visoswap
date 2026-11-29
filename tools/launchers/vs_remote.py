@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import subprocess
 import re
 
 HEADER = '''
@@ -187,15 +188,30 @@ def _read_log():
         return open("/content/tunnel.log", errors="replace").read()
     except Exception:
         return ""
+def note(msg):
+    # `colab exec` output is lost when the launcher times out; this file stays on the VM and --logs start reads it
+    line = time.strftime("%H:%M:%S ") + msg
+    print(line, flush=True)
+    try:
+        with open("/content/start.log", "a") as f: f.write(line + "\\n")
+    except Exception:
+        pass
+note("start script running")
 def _download(tmp):
-    return sh("curl -fsSL " + CLOUDFLARED_URL + " -o " + tmp, timeout=300)
+    note("downloading cloudflared")
+    rc, out = fetch_file(CLOUDFLARED_URL, tmp)
+    note("download finished, exit %s" % rc)
+    return rc, out
 def _install(tmp, dest):
     try:
         os.chmod(tmp, 0o755); shutil.move(tmp, dest); return True
     except Exception:
         return False
 def _version_ok():
-    rc, _ = sh(["cloudflared", "--version"]); return rc == 0
+    try:
+        rc, _ = sh(["cloudflared", "--version"], timeout=30); return rc == 0
+    except subprocess.TimeoutExpired:
+        return False
 if not shutil.which("cloudflared"):
     # a failed download used to leave nothing behind and the next Popen crashed with only "no completion marker"
     _ok, _why = install_cloudflared(_download, _install, _version_ok, "/tmp/cloudflared.dl", "/usr/local/bin/cloudflared", 3, time.sleep)
@@ -263,6 +279,7 @@ _cu = subprocess.run([sys.executable, "-c", "import torch;print((torch.version.c
 # CUDA 12 only (pip-installed cuDNN); on CUDA 13 images torch's own libs are used and extra paths break cuDNN
 libs = [] if _cu != "12" else [p for pat in ("/usr/local/lib/python3*/dist-packages/nvidia/*/lib", "/usr/local/lib/python3*/site-packages/nvidia/*/lib") for p in glob.glob(pat)]
 if libs: env["LD_LIBRARY_PATH"] = ":".join(libs + [env.get("LD_LIBRARY_PATH", "")])
+note("checking the backend")
 if not pgrep("uvicorn backend.main"):
     subprocess.Popen([sys.executable, "-m", "uvicorn", "backend.main:app", "--host", "127.0.0.1", "--port", "8000"], cwd=REPO, env=env,
                      stdout=open("/content/uvicorn.log", "w"), stderr=subprocess.STDOUT, start_new_session=True)
@@ -301,11 +318,13 @@ def stop_tunnel():
         if os.path.exists("/proc/" + p): sh(["kill", "-9", p])
     time.sleep(1)
 
+note("waiting for the backend")
 t0 = time.time()
 while time.time() - t0 < CFG["wait"]:
     if local_health(): break
     time.sleep(5)
 if not local_health(): print("VS_FAIL start uvicorn not healthy; tail /content/uvicorn.log"); sys.exit(0)
+note("starting the tunnel")
 _named = os.path.isfile(tok)
 # one retry at most, and only the tunnel: uvicorn and the engine workers are fine by now
 if not bring_up_tunnel(ensure_tunnel, stop_tunnel, tunnel_up, 2, 120, lambda: tunnel_tail(_read_log())):
@@ -386,6 +405,17 @@ def bring_up_tunnel(start, stop, ready, attempts: int = 2, seconds: float = 120,
             log(line)
     return False
 
+def fetch_file(url: str, tmp: str, limit: int = 90):
+    """One bounded download. -> (exit code, output). argv, not a shell string: on timeout the process that gets
+    killed is curl itself. Through a shell only the shell dies, and the call keeps waiting on curl's pipes."""
+    cmd = ["curl", "-fsSL", "--connect-timeout", "15", "--speed-limit", "10000", "--speed-time", "30",
+           "--max-time", str(limit), url, "-o", tmp]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=limit + 15)
+    except subprocess.TimeoutExpired:
+        return 124, "download timed out"
+    return r.returncode, r.stdout + r.stderr
+
 def install_cloudflared(download, install, version_ok, tmp: str, dest: str, tries: int = 3, sleep=None):
     """Download to a temporary file, retry, move into place only on success, then check --version.
     -> (ok, short last reason). A half-written file never lands in place."""
@@ -407,5 +437,5 @@ def render(script: str, **cfg) -> str:
         script = script.replace("__MERGE__", inspect.getsource(merge_settings))
     if "__TUNNEL__" in script:
         script = script.replace("__TUNNEL__", "\n".join(
-            inspect.getsource(f) for f in (redact_token_runs, tunnel_ready, tunnel_tail, bring_up_tunnel, install_cloudflared)))
+            inspect.getsource(f) for f in (redact_token_runs, tunnel_ready, tunnel_tail, bring_up_tunnel, fetch_file, install_cloudflared)))
     return script.replace("__CFG__", json.dumps(cfg))

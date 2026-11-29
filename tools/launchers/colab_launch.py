@@ -38,6 +38,8 @@ from vs_common import (REPO_URL, read_relay_line, LaunchError, Reporter, Runner,
 
 REMOTE_REPO = "/content/visoswap"
 REMOTE_TOKEN = "/content/cf_token"
+# Worst case inside START: cloudflared 3 x 105 s, backend wait 240 s, two tunnel tries of 120 s. Keep this above it.
+START_TIMEOUT_S = 1000
 REMOTE_API_KEY = "/content/api_key"      # VISOSWAP_API_KEY for uvicorn; no file = auth off
 API_KEY_BAD = re.compile(r'[\s;,"\\]')
 RETRY_INTERVAL_S = 30
@@ -329,8 +331,20 @@ class Colab:
             return out
         ok, why = markers(out, name)
         if not ok:
+            if name == "start":
+                self._show_start_log()
             raise LaunchError(f"remote step '{name}' failed: {why}", f"see `colab_launch.py --logs`, then re-run (every step is idempotent)")
         return out
+
+    def _show_start_log(self):
+        """Best effort: how far START got on the VM, shown now because the VM is gone once it is stopped."""
+        try:
+            out = self.remote("logs", vs_remote.LOGS, 90, which=["start"], lines=20)
+            for line in out.splitlines()[-22:]:
+                if line.strip() and not line.startswith("VS_"):
+                    self.rep.log("VM " + line[:200])
+        except Exception:
+            pass
 
     def _poll(self, name: str, script: str, timeout: int, **cfg) -> Optional[str]:
         """One short exec of a polled remote job. None = the reply carried no marker (dropped exec); after
@@ -695,7 +709,7 @@ def launch(args, cfg, rep, run, co: Colab, fetch=vs_cf.default_fetch, home=None)
     code_changed = "VS_CHANGED 1" in (repo_out or "")
     extra = apply_api_key(args, cfg, rep, co)
     co.stage = "start"
-    out = co.step("start", vs_remote.START, 600, restart=bool(args.restart or code_changed or knobs), **overrides, **extra)
+    out = co.step("start", vs_remote.START, START_TIMEOUT_S, restart=bool(args.restart or code_changed or knobs), **overrides, **extra)
     if run.dry_run:
         return {"ok": True, "state": "dry-run", "summary": "dry run complete", "url": url}
     if quick:
@@ -727,7 +741,7 @@ def restart_tunnel_only(co: Colab, rep, cfg, probe: dict, refresh: bool = False)
         co.upload_token(token)
     co.stage = "start"
     try:
-        co.step("start", vs_remote.START, 600, restart=False, restart_tunnel=True)
+        co.step("start", vs_remote.START, START_TIMEOUT_S, restart=False, restart_tunnel=True)
     except LaunchError as exc:
         # The tunnel restart failing is not fatal by itself: the caller's own health check decides.
         rep.log(f"tunnel-only restart did not report success: {exc}")
@@ -803,7 +817,7 @@ def restart(args, cfg, rep, run, co: Colab) -> dict:
         co.stage = "models"
         co.models(extra_models=overrides["extra_models"])
     co.stage = "start"
-    out = co.step("start", vs_remote.START, 600, restart=True, **overrides, **extra)
+    out = co.step("start", vs_remote.START, START_TIMEOUT_S, restart=True, **overrides, **extra)
     if run.dry_run:
         return {"ok": True, "state": "dry-run", "summary": "dry run: would restart uvicorn and the tunnel inside the same session", "url": url}
     m = re.search(r"VS_QUICK_URL (\S+)", out)
@@ -871,7 +885,7 @@ def logs(args, co: Colab) -> dict:
     if d["action"] != "reuse":
         raise LaunchError("no Colab session", "launch first")
     co.session = d["session"]
-    out = co.remote("logs", vs_remote.LOGS, 120, which=["uvicorn", "tunnel"] if args.logs == "both" else [args.logs], lines=args.lines)
+    out = co.remote("logs", vs_remote.LOGS, 120, which=["start", "uvicorn", "tunnel"] if args.logs == "both" else [args.logs], lines=args.lines)
     lines = [l[:500] for l in out.splitlines() if not l.startswith("VS_")]
     if not getattr(args, "json", False):
         for line in lines:
@@ -973,7 +987,7 @@ def build_parser():
                    help="require this access key (VISOSWAP_API_KEY): file mode 600, uploaded as a 600 file, restarts uvicorn "
                         "(VISOSWAP_API_KEY_FILE in colab.env does the same on every launch)")
     k.add_argument("--no-api-key", action="store_true", help="remove the access key from the VM and restart without auth")
-    ap.add_argument("--logs", nargs="?", const="both", choices=("uvicorn", "tunnel", "deps", "both"), help="show remote logs")
+    ap.add_argument("--logs", nargs="?", const="both", choices=("start", "uvicorn", "tunnel", "deps", "both"), help="show remote logs")
     ap.add_argument("--lines", type=int, default=60)
     ap.add_argument("--colab-token-stdin", action="store_true", help="read a Colab authorized-user token file from stdin and import it (backup login; works without a keyring)")
     return ap

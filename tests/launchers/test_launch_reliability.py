@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 import pytest
 
@@ -727,3 +728,37 @@ def test_an_interrupt_is_cancelled_and_a_crash_is_not(tmp_path, monkeypatch, exc
         with pytest.raises(exc):
             CL.main(["--yes", "--no-clipboard", "--json"])
     assert _lines(tmp_path)[0]["cat"] == cat
+
+
+# =========== the cloudflared download is bounded
+def test_a_hanging_curl_is_killed_and_reported(tmp_path, monkeypatch):
+    """A real process, not a stub: the call must come back, and curl must not be left running."""
+    pidfile = tmp_path / "pid"
+    curl = tmp_path / "curl"
+    curl.write_text(f"#!/bin/sh\necho $$ > {pidfile}\nexec sleep 60\n")
+    curl.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}{os.pathsep}{os.environ['PATH']}")
+    real_run = subprocess.run
+    monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: real_run(cmd, **{**kw, "timeout": 1}))
+    t0 = time.monotonic()
+    rc, out = vs_remote.fetch_file("https://example.invalid/x", str(tmp_path / "dl"), 1)
+    assert (rc, out) == (124, "download timed out") and time.monotonic() - t0 < 10
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pidfile.read_text()), 0)
+
+
+def test_the_start_step_has_time_for_the_worst_case():
+    worst_download = 3 * (90 + 15) + 2 * 5
+    worst_tunnel = 2 * 120 + 16
+    assert CL.START_TIMEOUT_S > worst_download + 240 + worst_tunnel + 60
+
+
+def test_a_failed_start_shows_how_far_the_vm_got(tmp_path, monkeypatch):
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ROW)
+    seen = []
+    monkeypatch.setattr(co.rep, "log", seen.append)
+    monkeypatch.setattr(co, "remote", lambda name, script, timeout, **cfg:
+                        "--- /content/start.log\n10:00:00 downloading cloudflared\nVS_OK logs" if name == "logs" else "[timed out]")
+    with pytest.raises(C.LaunchError, match="remote step 'start' failed"):
+        co.step("start", vs_remote.START, 1)
+    assert "VM 10:00:00 downloading cloudflared" in seen
