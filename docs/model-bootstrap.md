@@ -61,6 +61,33 @@ required automatically; the rule is a predicate, not a list of six names, and a
 test pins that the currently-optional set equals exactly the entries lacking a
 URL.
 
+## The default subset, and the restorer files it does not ship
+
+`default_entries` returns `DEFAULT_SWAP_MODELS` plus anything named by
+`VISOSWAP_EXTRA_MODELS`. That base set is seven files, chosen for face swapping
+alone: `RetinaFace`, `Inswapper128`, the four ArcFace embedders and
+`CSCSIDArcFace`. **No face-restorer weight is in it, and neither is
+`FaceLandmark5` (`res50.onnx`).**
+
+That matters because the settings defaults point at both. Face-restorer slot 1
+defaults to type `GFPGAN-v1.4` and alignment `Reference`; the first needs
+`GFPGANv1.4.onnx`, the second needs `res50.onnx`. So a fresh host with the
+`default` subset cannot run the restorer as configured, and the failure has
+two different shapes:
+
+- **With the pre-flight gate** (`visoswap/models/restorer_files.py`), the run is
+  refused before an engine is built: *"face restorer is enabled but its model
+  files are missing …"*. This is the good shape.
+- **Without it**, `Reference` with no `res50.onnx` throws inside
+  `run_detect_landmark`, the exception is caught in `face_restorers.py` and the
+  face is returned **untouched** — a run that "succeeds" and restores nothing.
+
+Note that `MODELS_SUBSET` cannot narrow or widen its way out of this: every
+value except `default` means *all* models, which is ~12 GB. The supported way to
+add a restorer without the whole catalog is `VISOSWAP_EXTRA_MODELS`
+(`GFPGANv1.4,FaceLandmark5` for the default restorer settings, ~450 MB). See
+[launchers.md](launchers.md) for the flag and the precedence rules.
+
 ## Three verification states, not two
 
 `visoswap/models/bootstrap.py` classifies every required entry into:

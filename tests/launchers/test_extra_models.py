@@ -133,13 +133,18 @@ def test_repair_asks_for_the_extra_file(monkeypatch, tmp_path):
         Path(path).write_bytes(b"g")
         return True
 
-    result = bootstrap.repair(models_dir=tmp_path, mode=bootstrap.FULL, fetcher=recording)
+    result = bootstrap.repair(models_dir=tmp_path, mode=bootstrap.FULL, subset="default", fetcher=recording)
     assert asked == [GFPGAN]
     assert result.ok
 
 
 def test_repair_without_extras_does_not_ask_for_them(monkeypatch, tmp_path):
-    """The same manifest, no variable: the extra is not part of the required set."""
+    """The same manifest, no variable: the extra is not part of the required set.
+
+    ``subset`` is passed explicitly: ``"auto"`` reads ``MODELS_SUBSET`` from the
+    environment and treats an unset value as *all* models, so the test would
+    assert the opposite of its own name on a machine without the variable.
+    """
     _install(monkeypatch, tmp_path, [(GFPGAN, b"g", False)])
     asked = []
 
@@ -147,7 +152,7 @@ def test_repair_without_extras_does_not_ask_for_them(monkeypatch, tmp_path):
         asked.append(name)
         return True
 
-    bootstrap.repair(models_dir=tmp_path, mode=bootstrap.FULL, fetcher=recording)
+    bootstrap.repair(models_dir=tmp_path, mode=bootstrap.FULL, subset="default", fetcher=recording)
     assert GFPGAN not in asked
 
 
