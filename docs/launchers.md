@@ -142,12 +142,14 @@ Every real (not `--dry-run`) `launch` and `restart` appends one JSON line to `<V
 (mode 600, newest 200 lines kept), so the success rate can be measured:
 
 ```json
-{"at": "2026-01-31T09:12:44Z", "action": "launch", "gpu": "L4", "ok": false, "s": 214.3, "step": "Provision: session", "cat": "assign"}
+{"at": "2026-01-31T09:12:44Z", "action": "launch", "gpu": "L4", "ok": false, "s": 214.3, "step": "session", "cat": "assign"}
 ```
 
 `cat` is one fixed word — `list`, `orphan`, `assign`, `probe`, `deps`, `repo`, `models`, `start`, `public_url`,
 `cancelled`, `other` — and only appears on a failure. The file never holds an error message, a URL, a session id, an
-endpoint or a key. A write error (read-only home, full disk) is swallowed: it can never change a launch result.
+endpoint or a key. `step` is a fixed word too (`preflight`, `session`, `probe`, `tunnel`, `deps`, `repo`, `models`,
+`upload`, `start`, `public_url`; the action name if the run never reached one). The dashboard's **Cancel** kills the
+launcher with SIGKILL, so a run cancelled there writes **no line**; `cancelled` means Ctrl-C. A write error (read-only home, full disk) is swallowed: it can never change a launch result.
 
 ## Web UI (optional)
 

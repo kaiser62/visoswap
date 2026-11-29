@@ -5,6 +5,7 @@ GPU, `--status` said NO_SESSION and `--down` said there was nothing to stop, whi
 """
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 import pytest
@@ -603,3 +604,110 @@ def test_the_dockerfile_pins_the_cli_versions():
     df = (L / "webui" / "Dockerfile").read_text()
     for pin in ("kaggle==2.2.5", "kagglesdk==0.1.38", "google-colab-cli==0.8.0", "keyrings.alt==5.0.2"):
         assert pin in df
+
+
+# =========== the rendered START really runs (compile() cannot see a missing name)
+RUN_START = r'''
+import builtins, io, json, os, shutil, subprocess, sys, time, urllib.request
+src, scenario = open(sys.argv[1]).read(), sys.argv[2]
+named, connects = scenario.startswith("named"), not scenario.endswith("dead")
+now = [0.0]
+time.time = lambda: now[0]
+time.sleep = lambda s: now.__setitem__(0, now[0] + s)
+class R:
+    def __init__(self, out=""): self.returncode, self.stdout, self.stderr = 0, out, ""
+subprocess.run = lambda cmd, *a, **k: R("999999" if "pgrep" in cmd else "")
+subprocess.Popen = lambda cmd, *a, **k: print("POPEN " + " ".join(cmd))
+shutil.which = lambda n: "/usr/local/bin/" + n
+urllib.request.urlopen = lambda *a, **k: io.BytesIO(b'{"status": "ok"}')
+LOG = ("Registered tunnel connection https://abc-def.trycloudflare.com\n" if connects
+       else "ERR retrying " + "A1b2" * 12 + "\n")
+real_open, real_isfile = builtins.open, os.path.isfile
+def fake_open(f, *a, **k):
+    if str(f).startswith("/content"):
+        return io.StringIO(LOG if str(f).endswith("tunnel.log") else "")
+    return real_open(f, *a, **k)
+builtins.open = fake_open
+os.path.isfile = lambda p: named if str(p).endswith("cf_token") else (False if str(p).startswith(("/content", "/nonexistent")) else real_isfile(p))
+os.chmod = lambda *a, **k: None
+exec(compile(src, "START", "exec"), {"__name__": "__main__"})
+'''
+
+
+@pytest.mark.parametrize("scenario", ["named", "quick", "named-dead"])
+@pytest.mark.parametrize("restart_tunnel", [False, True])
+def test_the_rendered_start_script_runs(tmp_path, scenario, restart_tunnel):
+    src = _render_start(restart=False, restart_tunnel=restart_tunnel, wait=1,
+                        repo_dir="/nonexistent/repo", token_file="/nonexistent/cf_token")
+    (tmp_path / "start.py").write_text(src)
+    (tmp_path / "run.py").write_text(RUN_START)
+    p = subprocess.run([sys.executable, str(tmp_path / "run.py"), str(tmp_path / "start.py"), scenario],
+                       capture_output=True, text=True, timeout=60)
+    assert "Traceback" not in p.stderr, p.stderr
+    if scenario.endswith("dead"):
+        assert "VS_FAIL start tunnel did not connect" in p.stdout and "VS_OK start" not in p.stdout
+        assert "<redacted>" in p.stdout and "A1b2A1b2" not in p.stdout
+    else:
+        assert "VS_OK start" in p.stdout, p.stdout
+        assert ("VS_QUICK_URL https://abc-def.trycloudflare.com" in p.stdout) == (scenario == "quick")
+
+
+# =========== tunnel-only restart and the token
+@pytest.mark.parametrize("token_on_vm,local,refresh,uploads,restarts", [
+    (False, "tok", False, 1, 1),      # VM lost the token: upload, then restart
+    (True, "tok", True, 1, 1),        # --refresh-token
+    (True, None, False, 0, 1),        # the VM already has it
+    (False, None, False, 0, 0),       # no token anywhere: restarting would bring up a quick tunnel
+])
+def test_tunnel_only_restart_and_the_token(tmp_path, monkeypatch, token_on_vm, local, refresh, uploads, restarts):
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ROW)
+    seen = []
+    monkeypatch.setattr(co, "upload_token", lambda token: seen.append("upload"))
+    monkeypatch.setattr(co, "step", lambda name, script, timeout, **cfg: seen.append("restart") or "VS_OK start")
+    cfg = {"CF_TUNNEL_TOKEN": local} if local else {}
+    assert CL.restart_tunnel_only(co, co.rep, cfg, {"token_file": token_on_vm}, refresh) is bool(restarts)
+    assert seen == ["upload"] * uploads + ["restart"] * restarts     # the upload comes first
+
+
+# =========== history labels come from the stage, not from the last printed line
+@pytest.mark.parametrize("stage,error,cat", [
+    ("models", "the model download is still running after 55 min", "models"),
+    ("upload", "could not upload the tunnel token: x", "start"),
+    ("deps", "something new", "deps"),
+    ("preflight", "something new", "other"),
+])
+def test_the_stage_labels_an_unrecognised_failure(tmp_path, monkeypatch, stage, error, cat):
+    monkeypatch.setenv("VISOSWAP_HOME", str(tmp_path / "home"))
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ROW)
+
+    def bad(args, cfg, rep, run, co):
+        rep.step("plan: deps, repo, models, start")
+        co.stage = stage
+        raise C.LaunchError(error)
+    monkeypatch.setattr(CL, "launch", bad)
+    monkeypatch.setattr(CL, "load_config", lambda t, **k: {})
+    monkeypatch.setattr(CL, "make_reporter", lambda a, c: co.rep)
+    monkeypatch.setattr(CL, "Colab", lambda *a: co)
+    assert CL.main(["--yes", "--no-clipboard", "--json"]) == 1
+    rec = _lines(tmp_path)[0]
+    assert rec["cat"] == cat and rec["step"] == stage
+
+
+@pytest.mark.parametrize("exc,cat", [(KeyboardInterrupt, "cancelled"), (ValueError, "other")])
+def test_an_interrupt_is_cancelled_and_a_crash_is_not(tmp_path, monkeypatch, exc, cat):
+    monkeypatch.setenv("VISOSWAP_HOME", str(tmp_path / "home"))
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ROW)
+
+    def bad(args, cfg, rep, run, co):
+        co.stage = "repo"
+        raise exc()
+    monkeypatch.setattr(CL, "launch", bad)
+    monkeypatch.setattr(CL, "load_config", lambda t, **k: {})
+    monkeypatch.setattr(CL, "make_reporter", lambda a, c: co.rep)
+    monkeypatch.setattr(CL, "Colab", lambda *a: co)
+    if exc is KeyboardInterrupt:
+        assert CL.main(["--yes", "--no-clipboard", "--json"]) == 130
+    else:
+        with pytest.raises(exc):
+            CL.main(["--yes", "--no-clipboard", "--json"])
+    assert _lines(tmp_path)[0]["cat"] == cat

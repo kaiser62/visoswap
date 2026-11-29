@@ -4,14 +4,12 @@ exit status is not reliable). No script ever prints the tunnel token. Config is 
 (no secrets: the token travels as a 600 file via `colab upload`)."""
 from __future__ import annotations
 
-from typing import List
-
 import inspect
 import json
 import re
 
 HEADER = '''
-import json, os, shutil, subprocess, sys, time, glob, importlib.util, urllib.request
+import json, os, re, shutil, subprocess, sys, time, glob, importlib.util, urllib.request
 CFG = json.loads(r"""__CFG__""")
 REPO = CFG["repo_dir"]; MODELS = REPO + "/model_assets_owned"
 def sh(cmd, timeout=None):
@@ -335,11 +333,10 @@ def merge_settings(prev, src, CFG):
 
 
 CLOUDFLARED_URL = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64"
-TOKEN_RUN = re.compile(r"[A-Za-z0-9_\-+/=]{30,}")
 
 def redact_token_runs(line: str) -> str:
     """A run of 30+ token-like characters becomes <redacted>. Used on log lines before they are printed."""
-    return TOKEN_RUN.sub("<redacted>", line)
+    return re.sub(r"[A-Za-z0-9_\-+/=]{30,}", "<redacted>", line)
 
 def tunnel_ready(log: str, named: bool) -> bool:
     """Ready = the tunnel actually connected. A live process alone is not a tunnel (it may retry forever)."""
@@ -347,7 +344,7 @@ def tunnel_ready(log: str, named: bool) -> bool:
         return "Registered tunnel connection" in log
     return re.search(r"https://[a-zA-Z0-9-]+\.trycloudflare\.com", log) is not None
 
-def tunnel_tail(log: str, lines: int = 5) -> List[str]:
+def tunnel_tail(log: str, lines: int = 5) -> list:
     """The last few log lines, with token-like runs removed. Never the token, never the token file."""
     rows = [l for l in log.splitlines() if l.strip()]
     return [redact_token_runs(l)[:300] for l in rows[-lines:]]

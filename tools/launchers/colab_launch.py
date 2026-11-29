@@ -164,6 +164,7 @@ class Colab:
         self.gpu = (cfg.get("COLAB_GPU") or DEFAULT_GPU).upper()
         self.session = cfg.get("COLAB_SESSION") or self.gpu.lower()
         self.ref = cfg.get("VISOSWAP_REF") or "master"
+        self.stage = ""                      # fixed word for the part of the run in progress (launch history)
         self.held: Optional[str] = None      # set once this run knows a session exists (it bills until --down)
         self._listing_error = ""             # why the last `sessions` attempt was unknown
         self.heartbeat_s, self._drops = HEARTBEAT_S, 0
@@ -629,17 +630,21 @@ def store_cf_token(args, cfg, rep) -> dict:
 
 
 def launch(args, cfg, rep, run, co: Colab, fetch=vs_cf.default_fetch, home=None) -> dict:
+    co.stage = "preflight"
     rep.step("Preflight: Colab CLI, login, compute units")
     preflight(args, cfg, rep, run, co)
+    co.stage = "session"
     rep.step("Provision: session")
     if co.ensure_session(args.max_wait) is None:
         return {"ok": True, "state": "dry-run", "summary": "dry run: no session exists; the real run would request a GPU session, then set up and start the backend"}
     co.held = co.session
+    co.stage = "probe"
     probe = co.probe()
     rep.log(f"GPU: {probe.get('gpu') or 'NONE'}; repo {probe.get('sha') or 'not cloned'}; models {probe.get('models', 0)}; "
             f"backend {'up' if probe.get('health') else 'down'}")
     if not probe.get("gpu"):
         raise LaunchError("the session has no GPU", "it was created as a CPU runtime: run --down, then launch again")
+    co.stage = "tunnel"
     rep.step("Provision: Cloudflare tunnel")
     named_ready = bool(cfg.get("CF_TUNNEL_TOKEN") and cfg.get("VISOSWAP_HOSTNAME"))
     if not named_ready and args.tunnel != "quick" and probe.get("token_file"):
@@ -659,28 +664,33 @@ def launch(args, cfg, rep, run, co: Colab, fetch=vs_cf.default_fetch, home=None)
     steps = plan_steps(probe, healthy, args.restart, bool(args.ref) or knobs, args.setup)
     rep.step("plan: " + (", ".join(steps) if steps else "nothing to do (already healthy)"))
     if not steps:
+        co.stage = "public_url"
         if not healthy and url:
             wait_note = lambda w: rep.log(f"[{w:4d}s] backend is up on the VM; waiting for {url}")
             if not wait_until(lambda: co.health(url), TUNNEL_FIRST_WAIT_S, 10, co.sleep, co.clock, wait_note):
                 # Both processes are up but the public URL is dead: the tunnel is the broken half, so restart only it.
                 # A quick tunnel's URL is unknown until it starts, so it is never handled this way.
                 if not quick and probe.get("health") and probe.get("tunnel"):
-                    restart_tunnel_only(co, rep, cfg)
-                    if wait_until(lambda: co.health(url), TUNNEL_RETRY_WAIT_S, 10, co.sleep, co.clock, wait_note):
+                    if restart_tunnel_only(co, rep, cfg, probe, args.refresh_token) and wait_until(lambda: co.health(url), TUNNEL_RETRY_WAIT_S, 10, co.sleep, co.clock, wait_note):
                         return finish(args, url, rep)
                 raise LaunchError("backend and tunnel run on the VM but the public URL is not healthy",
                                   "check --logs tunnel; use --restart to restart both processes")
         return finish(args, url, rep)
     if "deps" in steps:
+        co.stage = "deps"
         co.deps()
+    co.stage = "repo"
     repo_out = co.step("repo", vs_remote.REPO_STEP, 900)
+    co.stage = "models"
     co.models()
     if args.setup:
         return {"ok": True, "state": "provisioned", "summary": "Colab provisioning complete (session, deps, repo, models).", "tunnel": cfg.get("TUNNEL_MODE")}
+    co.stage = "upload"
     if not quick and cfg.get("CF_TUNNEL_TOKEN") and (not probe.get("token_file") or args.refresh_token):
         co.upload_token(cfg["CF_TUNNEL_TOKEN"])
     code_changed = "VS_CHANGED 1" in (repo_out or "")
     extra = apply_api_key(args, cfg, rep, co)
+    co.stage = "start"
     out = co.step("start", vs_remote.START, 600, restart=bool(args.restart or code_changed or knobs), **settings_overrides(args, cfg), **extra)
     if run.dry_run:
         return {"ok": True, "state": "dry-run", "summary": "dry run complete", "url": url}
@@ -689,6 +699,7 @@ def launch(args, cfg, rep, run, co: Colab, fetch=vs_cf.default_fetch, home=None)
         if not m:
             raise LaunchError("quick tunnel started but no trycloudflare URL appeared", "run --logs tunnel")
         url = m.group(1)
+    co.stage = "public_url"
     if not wait_until(lambda: co.health(url), 300, 10, co.sleep, co.clock, lambda w: rep.log(f"[{w:4d}s] waiting for {url}")):
         raise LaunchError("backend is up inside Colab but not reachable through the tunnel (Cloudflare 1033/502)",
                           "check the tunnel with --logs tunnel; the token or ingress (http://localhost:8000) may be wrong")
@@ -699,14 +710,25 @@ def launch(args, cfg, rep, run, co: Colab, fetch=vs_cf.default_fetch, home=None)
 TUNNEL_FIRST_WAIT_S = 60
 TUNNEL_RETRY_WAIT_S = 180
 
-def restart_tunnel_only(co: Colab, rep, cfg) -> None:
+def restart_tunnel_only(co: Colab, rep, cfg, probe: dict, refresh: bool = False) -> bool:
     """Restart cloudflared and nothing else: uvicorn, its settings and its API key stay as they are. One attempt."""
+    token = cfg.get("CF_TUNNEL_TOKEN")
+    if not token and not probe.get("token_file"):
+        # START would bring up a quick tunnel instead, and the usual URL would stay dead
+        rep.log("not restarting the tunnel: the VM has no tunnel token and none is configured here")
+        return False
     rep.step("the public URL is not healthy: restarting only the tunnel")
+    if token and (refresh or not probe.get("token_file")):
+        co.stage = "upload"
+        co.upload_token(token)
+    co.stage = "start"
     try:
         co.step("start", vs_remote.START, 600, restart=False, restart_tunnel=True)
     except LaunchError as exc:
         # The tunnel restart failing is not fatal by itself: the caller's own health check decides.
         rep.log(f"tunnel-only restart did not report success: {exc}")
+    co.stage = "public_url"
+    return True
 
 def finish(args, url, rep) -> dict:
     save_url("colab", url, rep, args.dry_run, not (args.no_clipboard or args.json))
@@ -756,6 +778,7 @@ def status(args, cfg, rep, run, co: Colab) -> dict:
 
 
 def restart(args, cfg, rep, run, co: Colab) -> dict:
+    co.stage = "session"
     d = choose_session(co.sessions(), co.session)
     if d["action"] == "orphan":
         raise orphan_error(d)
@@ -763,9 +786,12 @@ def restart(args, cfg, rep, run, co: Colab) -> dict:
         raise LaunchError("no Colab session to restart processes in", "run the launcher without --restart to create one")
     co.session = d["session"]
     co.held = co.session
+    co.stage = "probe"
     probe = co.probe()
     url = None if cfg.get("TUNNEL_MODE") == "quick" or args.tunnel == "quick" else resolve_url(cfg, probe)
+    co.stage = "upload"
     extra = apply_api_key(args, cfg, rep, co)
+    co.stage = "start"
     out = co.step("start", vs_remote.START, 600, restart=True, **settings_overrides(args, cfg), **extra)
     if run.dry_run:
         return {"ok": True, "state": "dry-run", "summary": "dry run: would restart uvicorn and the tunnel inside the same session", "url": url}
@@ -774,6 +800,7 @@ def restart(args, cfg, rep, run, co: Colab) -> dict:
         url = m.group(1)
     if not url:
         raise LaunchError("restarted, but no public URL is known", "set VISOSWAP_HOSTNAME in colab.env or use --logs tunnel")
+    co.stage = "public_url"
     if not wait_until(lambda: co.health(url), 300, 10, co.sleep, co.clock, lambda w: rep.log(f"[{w:4d}s] waiting for {url}")):
         raise LaunchError("restarted, but the public URL is not healthy (Cloudflare 1033/502)", "run --logs both")
     check_auth(url, extra, rep)
@@ -899,7 +926,11 @@ HISTORY_RULES = (
     ("no completion marker", "start"),
 )
 
-def history_category(error: str, last_step: str = "") -> str:
+# Where a failure with an unrecognised message happened. Other stages are "other".
+STAGE_CATEGORIES = {"probe": "probe", "deps": "deps", "repo": "repo", "models": "models", "upload": "start",
+                    "start": "start", "public_url": "public_url"}
+
+def history_category(error: str, stage: str = "") -> str:
     """A short fixed word for why a launch failed: never the error text, a URL, a session id or a key."""
     low = (error or "").lower()
     # A named remote step wins: "step 'deps' failed: no completion marker" is a deps failure, not a tunnel one.
@@ -909,16 +940,12 @@ def history_category(error: str, last_step: str = "") -> str:
     for needle, cat in HISTORY_RULES:
         if needle.lower() in low:
             return cat
-    for step, cat in (("deps", "deps"), ("repo", "repo"), ("models", "models"), ("start", "start")):
-        if step in (last_step or "").lower():
-            return cat
-    return "other"
+    return STAGE_CATEGORIES.get(stage, "other")
 
-def record_history(action: str, co: Colab, ok: bool, seconds: float, last_step: str, error: str = "") -> None:
+def record_history(action: str, co: Colab, ok: bool, seconds: float, category: str = "") -> None:
     """One line per real launch/restart, so the success rate can be measured. Never changes the outcome."""
     try:
-        append_history(history_record(action, co.gpu, ok, seconds, last_step,
-                                      "" if ok else history_category(error, last_step)))
+        append_history(history_record(action, co.gpu, ok, seconds, co.stage or action, category))
     except Exception:
         pass
 
@@ -974,9 +1001,6 @@ def main(argv=None) -> int:
             res = logs(args, co)
         else:
             action = "down" if args.down else ("restart" if args.restart and not args.setup else "launch")
-            steps: List[str] = []
-            orig_step = rep.step
-            rep.step = lambda msg: (steps.append(str(msg)), orig_step(msg))[1]   # remember the last step for the history
             t0 = time.monotonic()
             try:
                 with (contextlib.nullcontext() if args.dry_run else target_lock("colab", rep)):
@@ -988,16 +1012,15 @@ def main(argv=None) -> int:
                         res = launch(args, cfg, rep, run, co)
             except LaunchError as exc:
                 if action in ("launch", "restart") and not args.dry_run:
-                    record_history(action, co, False, time.monotonic() - t0, steps[-1] if steps else "", str(exc))
+                    record_history(action, co, False, time.monotonic() - t0, history_category(str(exc), co.stage))
                 raise
-            except BaseException:
+            except BaseException as exc:
                 if action in ("launch", "restart") and not args.dry_run:
-                    record_history(action, co, False, time.monotonic() - t0, steps[-1] if steps else "", "cancelled")
+                    stopped = isinstance(exc, (KeyboardInterrupt, SystemExit))
+                    record_history(action, co, False, time.monotonic() - t0, "cancelled" if stopped else "other")
                 raise
-            finally:
-                rep.step = orig_step
             if action in ("launch", "restart") and not args.dry_run:
-                record_history(action, co, True, time.monotonic() - t0, steps[-1] if steps else "")
+                record_history(action, co, True, time.monotonic() - t0)
         ok = res.pop("ok", True)
         rep.result(ok, **res)
         return 0 if ok else 1
