@@ -320,6 +320,48 @@ def test_dashboard_kaggle_start_records_time_left(tmp_path, monkeypatch):
     assert oct((tmp_path / "dashboard.json").stat().st_mode & 0o777) == "0o600" and "token" not in (tmp_path / "dashboard.json").read_text().lower()
 
 
+def test_webui_option_reaches_the_flags(tmp_path, monkeypatch):
+    A, c, H = _webui(tmp_path, monkeypatch)
+    (tmp_path / "api_key").write_text("plainaccesskey-12345")
+    assert run_job(c, H, "colab", "start", {"options": {"webui": "off"}})["state"] == "done"
+    flags = fake_state(tmp_path, "colab")["flags"]
+    assert "--no-webui" in flags
+    # API only is useless without a key, so the key is turned on with it.
+    assert "--api-key-file" in flags
+    assert run_job(c, H, "colab", "restart", {"options": {"webui": "on"}})["state"] == "done"
+    assert "--webui" in fake_state(tmp_path, "colab")["flags"]
+    assert dash(c, H, refresh=1)["targets"]["colab"]["webui"] == "on"
+
+
+def test_webui_off_is_refused_when_the_key_would_be_off(tmp_path, monkeypatch):
+    A, c, H = _webui(tmp_path, monkeypatch)
+    (tmp_path / "api_key").write_text("plainaccesskey-12345")
+    r = c.post("/api/targets/colab/start", headers=H, json={"options": {"webui": "off", "api_key": "off"}})
+    assert r.status_code == 400 and "access key" in r.text
+    assert not (tmp_path / "fake_state_colab.json").exists()      # nothing started
+
+
+def test_webui_off_needs_a_key_file(tmp_path, monkeypatch):
+    A, c, H = _webui(tmp_path, monkeypatch)
+    # no ~/.visoswap/api_key on the host: forcing the key on cannot supply one
+    r = c.post("/api/targets/colab/start", headers=H, json={"options": {"webui": "off"}})
+    assert r.status_code == 400
+    assert not (tmp_path / "fake_state_colab.json").exists()
+
+
+def test_webui_off_hides_the_mobile_link_and_shows_on_the_card(tmp_path, monkeypatch):
+    A, c, H = _webui(tmp_path, monkeypatch)
+    (tmp_path / "api_key").write_text("plainaccesskey-12345")
+    assert run_job(c, H, "colab", "start", {"options": {"webui": "off"}})["state"] == "done"
+    d = dash(c, H, refresh=1)["targets"]["colab"]
+    assert d["webui"] == "off"
+    assert d["mobile_url"] is None            # /mobile answers 404 there; do not offer it
+    assert d["url"] == "https://colab.example.org"
+    # No backend in fake mode, so `health` stays empty and the mode comes from the
+    # launcher's own report; the real one is covered by test_dashboard_health_passthrough.
+    assert d["health"] == {} or "webui" not in d["health"]
+
+
 def test_start_rejects_bad_options_with_400(tmp_path, monkeypatch):
     A, c, H = _webui(tmp_path, monkeypatch)
     for t, o in [("kaggle", {"gpu": "L4"}), ("colab", {"concurrency": 500}), ("colab", {"x": 1}), ("colab", {"api_key": "on"})]:

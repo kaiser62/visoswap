@@ -317,6 +317,15 @@ def auth_state(url: str) -> str:
         return "unknown"
 
 
+def health_state(url: str, field: str) -> str:
+    from vs_common import http_get
+    try:
+        with http_get(url.rstrip("/") + "/api/health", timeout=10) as r:
+            return str(json.loads(r.read(4096)).get(field, "unknown"))
+    except Exception:
+        return "unknown"
+
+
 def check_auth(url: str, extra: dict, rep, probe=None):
     want = "required" if extra.get("api_key_set") else "off" if extra.get("api_key_remove") else None
     if not want or not url:
@@ -325,6 +334,14 @@ def check_auth(url: str, extra: dict, rep, probe=None):
     if got != want:
         raise LaunchError(f"backend reports auth '{got}', expected '{want}'", "run --restart, then check --logs uvicorn")
     rep.log(f"auth: {got} (confirmed via {url}/api/health)")
+    # API only is a promise about the browser surface; check it, do not assume the
+    # restart picked up the setting.
+    if extra.get("webui") is False:
+        mode = health_state(url, "webui")
+        if mode != "off":
+            raise LaunchError(f"backend reports web UI '{mode}', expected 'off'",
+                              "run --restart; the VM keeps serving the old process otherwise")
+        rep.log(f"web UI: off (confirmed via {url}/api/health)")
 
 
 def settings_overrides(args, cfg) -> dict:
@@ -333,7 +350,8 @@ def settings_overrides(args, cfg) -> dict:
     if isinstance(conc, str) and conc.lower() != "auto":
         conc = int(conc) if conc.isdigit() else None
     prof = args.profile if args.profile is not None else {"1": True, "0": False}.get(cfg.get("VISOSWAP_PROFILE", ""))
-    return {"concurrency": conc, "profile": prof}
+    webui = args.webui if args.webui is not None else {"on": True, "off": False}.get(cfg.get("VISOSWAP_WEBUI", ""))
+    return {"concurrency": conc, "profile": prof, "webui": webui}
 
 
 def preflight(args, cfg, rep, run, co: Colab):
@@ -473,8 +491,13 @@ def launch(args, cfg, rep, run, co: Colab, fetch=vs_cf.default_fetch, home=None)
     quick = cfg.get("TUNNEL_MODE") == "quick"
     url = None if quick else resolve_url(cfg, probe)
     healthy = bool(url and co.health(url))
-    knobs = args.concurrency is not None or args.profile is not None
+    knobs = args.concurrency is not None or args.profile is not None or args.webui is not None
     # an explicit key change, or a configured key the running backend does not enforce, needs a uvicorn restart
+    if args.webui is False and (getattr(args, "no_api_key", False)
+                                or not (getattr(args, "api_key_file", None) or cfg.get("VISOSWAP_API_KEY_FILE"))):
+        raise LaunchError(
+            "--no-webui needs an access key: the VM would serve an API with no UI and no key",
+            "pass --api-key-file ~/.visoswap/api_key (mode 600), or leave the web UI on")
     key_change = bool(getattr(args, "api_key_file", None) or getattr(args, "no_api_key", False)
                       or (cfg.get("VISOSWAP_API_KEY_FILE") and healthy and auth_state(url) != "required"))
     knobs = knobs or key_change
@@ -496,6 +519,8 @@ def launch(args, cfg, rep, run, co: Colab, fetch=vs_cf.default_fetch, home=None)
         co.upload_token(cfg["CF_TUNNEL_TOKEN"])
     code_changed = "VS_CHANGED 1" in (repo_out or "")
     extra = apply_api_key(args, cfg, rep, co)
+    if args.webui is not None:
+        extra["webui"] = args.webui
     out = co.step("start", vs_remote.START, 600, restart=bool(args.restart or code_changed or knobs), **settings_overrides(args, cfg), **extra)
     if run.dry_run:
         return {"ok": True, "state": "dry-run", "summary": "dry run complete", "url": url}
@@ -542,6 +567,8 @@ def restart(args, cfg, rep, run, co: Colab) -> dict:
     probe = co.probe()
     url = None if cfg.get("TUNNEL_MODE") == "quick" or args.tunnel == "quick" else resolve_url(cfg, probe)
     extra = apply_api_key(args, cfg, rep, co)
+    if args.webui is not None:
+        extra["webui"] = args.webui
     out = co.step("start", vs_remote.START, 600, restart=True, **settings_overrides(args, cfg), **extra)
     if run.dry_run:
         return {"ok": True, "state": "dry-run", "summary": "dry run: would restart uvicorn and the tunnel inside the same session", "url": url}

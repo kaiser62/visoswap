@@ -138,12 +138,15 @@ function optionsForm(t) {
   if (t === "colab") {
     f.gpu = select([["", "default (L4)"], ["L4", "L4 (units)"], ["T4", "T4 (cheaper)"]]);
     f.api_key = select([["", "keep as is"], ["on", "require key"], ["off", "no key"]]);
-    fields.push(field("GPU (new session)", f.gpu), field("Concurrency", f.concurrency), field("Profiling", f.profile), field("Access key", f.api_key));
+    f.webui = select([["", "keep as is"], ["on", "web UI on"], ["off", "API only"]]);
+    fields.push(field("GPU (new session)", f.gpu), field("Concurrency", f.concurrency), field("Profiling", f.profile),
+                field("Access key", f.api_key), field("Web UI", f.webui));
   } else {
     f.max = h("input", { type: "number", min: "0", max: "720", step: "5", placeholder: "default 90, 0 = never" });
     f.api_key = select([["", "keep as is"], ["on", "require key"], ["off", "no key"]]);
+    f.webui = select([["", "keep as is"], ["on", "web UI on"], ["off", "API only"]]);
     fields.push(field("Concurrency", f.concurrency), field("Profiling", f.profile),
-                field("Access key", f.api_key), field("Max minutes", f.max));
+                field("Access key", f.api_key), field("Web UI", f.webui), field("Max minutes", f.max));
   }
   const note = h("p", { class: "muted xs", text: t === "colab"
     ? "GPU applies to a new session. Concurrency, profiling and the key apply to Start or Restart. The key comes from ~/.visoswap/api_key on the host and is never shown."
@@ -156,6 +159,7 @@ function optionsForm(t) {
       if (last.concurrency != null) f.concurrency.value = String(last.concurrency);
       if (last.profile != null) f.profile.value = last.profile ? "on" : "off";
       if (last.api_key && f.api_key) f.api_key.value = last.api_key;
+      if (last.webui && f.webui) f.webui.value = last.webui;
       if (last.max_minutes != null && f.max) f.max.value = String(last.max_minutes);
     },
     read() {
@@ -164,6 +168,7 @@ function optionsForm(t) {
       if (f.concurrency.value) o.concurrency = f.concurrency.value === "auto" ? "auto" : Number(f.concurrency.value);
       if (f.profile.value) o.profile = f.profile.value === "on";
       if (f.api_key && f.api_key.value) o.api_key = f.api_key.value;
+      if (f.webui && f.webui.value) o.webui = f.webui.value;
       if (f.max && f.max.value !== "") o.max_minutes = Number(f.max.value);
       return o;
     },
@@ -183,7 +188,8 @@ function updateCard(t, d) {
   r.help.textContent = d.pending ? "Querying the backend..." : d.state_help + (d.age_s != null ? " - checked " + fmtAge(d.age_s) : "");
   r.url = d.url;
   r.urlrow.hidden = !d.url;
-  if (d.url) { r.link.href = d.mobile_url || d.url; r.link.textContent = d.url; }
+  // API only: /mobile does not exist there, so point at the API instead of a 404.
+  if (d.url) { r.link.href = d.mobile_url || (d.webui === "off" ? d.url + "/api/health" : d.url); r.link.textContent = d.url; }
   r.notes.replaceChildren();
   if (d.error) r.notes.append(h("div", { class: "note bad", text: d.error + (d.next ? " Next: " + d.next : "") }));
   for (const w of d.warnings || []) r.notes.append(h("div", { class: "note", text: w }));

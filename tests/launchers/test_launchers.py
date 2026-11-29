@@ -554,10 +554,33 @@ def test_merge_settings_precedence():
 def test_settings_overrides_flags_beat_env_file():
     ov = CL.settings_overrides
     p = CL.build_parser().parse_args
-    assert ov(p([]), {}) == {"concurrency": None, "profile": None}
-    assert ov(p([]), {"GENERATION_CONCURRENCY": "3", "VISOSWAP_PROFILE": "1"}) == {"concurrency": "3" and 3, "profile": True}
-    assert ov(p(["--concurrency", "auto", "--no-profile"]), {"GENERATION_CONCURRENCY": "3", "VISOSWAP_PROFILE": "1"}) == {"concurrency": "auto", "profile": False}
+    assert ov(p([]), {}) == {"concurrency": None, "profile": None, "webui": None}
+    assert ov(p([]), {"GENERATION_CONCURRENCY": "3", "VISOSWAP_PROFILE": "1"}) == {"concurrency": "3" and 3, "profile": True, "webui": None}
+    assert ov(p(["--concurrency", "auto", "--no-profile"]), {"GENERATION_CONCURRENCY": "3", "VISOSWAP_PROFILE": "1"}) == {"concurrency": "auto", "profile": False, "webui": None}
     assert ov(p(["--concurrency", "2", "--profile"]), {})["concurrency"] == 2
+
+
+def test_the_webui_flag_beats_the_env_file():
+    ov = CL.settings_overrides
+    p = CL.build_parser().parse_args
+    assert ov(p([]), {"VISOSWAP_WEBUI": "off"})["webui"] is False
+    assert ov(p(["--webui"]), {"VISOSWAP_WEBUI": "off"})["webui"] is True
+    assert ov(p(["--no-webui"]), {"VISOSWAP_WEBUI": "on"})["webui"] is False
+    assert ov(p([]), {})["webui"] is None          # nothing set: keep what the VM runs
+
+
+def test_api_only_without_a_key_is_refused_before_the_vm_is_touched(tmp_path, monkeypatch):
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=SESS)
+    monkeypatch.setenv("VISOSWAP_HOME", str(tmp_path / "h"))
+    touched = []
+    co.step = lambda name, script, timeout, **cfg: touched.append(name) or ""
+    for argv in (["--no-webui"], ["--no-webui", "--no-api-key"]):
+        with pytest.raises(C.LaunchError) as e:
+            CL.launch(CL.build_parser().parse_args(argv + ["--yes", "--no-clipboard"]),
+                      {"VISOSWAP_HOSTNAME": "h.example.org", "CF_TUNNEL_TOKEN": TOKEN},
+                      co.rep, co.run, co, home=tmp_path / "h")
+        assert "--no-webui needs an access key" in str(e.value)
+    assert "start" not in touched
 
 
 def test_restart_and_launch_pass_preserving_settings(tmp_path, monkeypatch):

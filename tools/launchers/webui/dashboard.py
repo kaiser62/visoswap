@@ -15,7 +15,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from vs_common import http_get, write_private
 
 KAGGLE_DEFAULT_MAX_MIN = 90        # MAX_RUNTIME_MIN in visoswap_kaggle.ipynb
-HEALTH_KEYS = ("status", "concurrency", "auth", "default_backend", "version", "ffmpeg", "ytdlp")
+HEALTH_KEYS = ("status", "concurrency", "auth", "webui", "default_backend", "version", "ffmpeg", "ytdlp")
 STATES = ("down", "starting", "queued", "running", "healthy", "stopping", "error", "unknown")
 STATE_HELP = {
     "down": "not running", "starting": "an action is starting it", "queued": "waiting for a GPU", "running": "running, backend not answering yet",
@@ -204,10 +204,16 @@ def compose_target(target: str, status: Optional[dict], health: Optional[dict], 
     st = normalize_state(target, status, busy_action)
     status = status or {}
     raw = str(status.get("state") or "").upper()
+    # Backend health is the source of truth; a launcher that knows the mode itself
+    # (fake mode, or a kernel too old to answer health) reports it directly.
+    webui = (health or {}).get("webui") or status.get("webui")
     out: Dict[str, Any] = {
         "target": target, "state": st, "state_help": STATE_HELP[st], "raw_state": raw or None, "pending": pending,
         "summary": status.get("summary") or "", "error": status.get("error") or "", "next": status.get("next") or "",
-        "url": status.get("url"), "mobile_url": (status.get("url") or "") + "/mobile" if status.get("url") else None,
+        "url": status.get("url"),
+        # API only: there is no /mobile page to open, so the link is not offered.
+        "webui": webui,
+        "mobile_url": ((status.get("url") or "") + "/mobile") if status.get("url") and webui != "off" else None,
         "healthy": bool(status.get("healthy")), "busy": bool(busy_action), "busy_action": busy_action, "age_s": None if age is None else round(age, 1),
         "health": health, "concurrency": (health or {}).get("concurrency"), "auth": (health or {}).get("auth"),
         "gpu": None, "process_mode": None, "settings": None, "session": status.get("session"), "kernel": status.get("kernel"),

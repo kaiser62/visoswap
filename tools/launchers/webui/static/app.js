@@ -108,16 +108,19 @@ function optionsForm(t, r) {
   if (t === "colab") {
     f.gpu = select([["", "default (L4)"], ["L4", "L4 (uses compute units)"], ["T4", "T4 (cheaper)"]]);
     f.api_key = select([["", "keep as is"], ["on", "require key (key file)"], ["off", "no key"]]);
-    fields.push(field("GPU (new session only)", f.gpu), field("Concurrency", f.concurrency), field("Profiling", f.profile), field("Access key", f.api_key));
+    f.webui = select([["", "keep as is"], ["on", "web UI on"], ["off", "API only (no web UI)"]]);
+    fields.push(field("GPU (new session only)", f.gpu), field("Concurrency", f.concurrency), field("Profiling", f.profile),
+                field("Access key", f.api_key), field("Web UI", f.webui));
   } else {
     f.max = h("input", {type: "number", min: "0", max: "720", step: "5", placeholder: "default 90, 0 = never"});
     f.api_key = select([["", "keep as is"], ["on", "require key (key file)"], ["off", "no key"]]);
+    f.webui = select([["", "keep as is"], ["on", "web UI on"], ["off", "API only (no web UI)"]]);
     fields.push(field("Concurrency (new kernel)", f.concurrency), field("Profiling (new kernel)", f.profile),
-                field("Access key", f.api_key), field("Max minutes", f.max));
+                field("Access key", f.api_key), field("Web UI", f.webui), field("Max minutes", f.max));
   }
   const note = h("p", {class: "muted small", text: t === "colab"
-    ? "GPU applies when a new session is created. Concurrency, profiling and the key apply to Start or Restart. The key comes from ~/.visoswap/api_key on the host (mode 600) and is never shown."
-    : "On a kernel that is already running these apply only with Restart. The access key is baked into the private kernel notebook and is never shown."});
+    ? "GPU applies when a new session is created. Concurrency, profiling, the key and the Web UI apply to Start or Restart. The key comes from ~/.visoswap/api_key on the host (mode 600) and is never shown. API only needs that key: it is turned on for you."
+    : "On a kernel that is already running these apply only with Restart. The access key is baked into the private kernel notebook and is never shown. API only needs that key: it is turned on for you."});
   const details = h("details", {}, h("summary", {text: "Options"}), h("div", {class: "body"}, h("div", {class: "fields"}, fields), note));
   return {
     details, f,
@@ -126,6 +129,7 @@ function optionsForm(t, r) {
       if (last.concurrency != null) f.concurrency.value = String(last.concurrency);
       if (last.profile != null) f.profile.value = last.profile ? "on" : "off";
       if (last.api_key) f.api_key.value = last.api_key;
+      if (last.webui && f.webui) f.webui.value = last.webui;
       if (last.max_minutes != null && f.max) f.max.value = String(last.max_minutes);
     },
     read() {
@@ -134,6 +138,7 @@ function optionsForm(t, r) {
       if (f.concurrency.value) o.concurrency = f.concurrency.value === "auto" ? "auto" : Number(f.concurrency.value);
       if (f.profile.value) o.profile = f.profile.value === "on";
       if (f.api_key && f.api_key.value) o.api_key = f.api_key.value;
+      if (f.webui && f.webui.value) o.webui = f.webui.value;
       if (f.max && f.max.value !== "") o.max_minutes = Number(f.max.value);
       return o;
     },
@@ -149,7 +154,13 @@ function updateCard(t, d) {
   r.badge.className = "chip s-" + d.state; r.badge.replaceChildren(STATE_LABEL[d.state] || d.state);
   r.help.textContent = d.pending ? "Querying the backend (can take a few seconds)..." : d.state_help + (d.age_s != null ? " - checked " + fmtAge(d.age_s) : "");
   r.url = d.url; r.urlrow.hidden = !d.url;
-  if (d.url) { r.link.href = (d.mobile_url || d.url); r.link.textContent = d.url; }
+  // API only: the address still works, but /mobile is gone, so link to the API
+  // instead of a page that answers 404.
+  if (d.url) {
+    r.link.href = (d.mobile_url || (d.webui === "off" ? d.url + "/api/health" : d.url));
+    r.link.textContent = d.url;
+    r.link.title = d.webui === "off" ? "API only: no web UI, use the access key" : "";
+  }
   r.notes.replaceChildren();
   if (d.error) r.notes.append(h("div", {class: "note bad", text: d.error + (d.next ? " Next: " + d.next : "")}));
   for (const w of d.warnings || []) r.notes.append(h("div", {class: "note", text: w}));
@@ -158,6 +169,7 @@ function updateCard(t, d) {
   metaRow(r.meta, "Concurrency", d.concurrency != null ? String(d.concurrency) : null);
   metaRow(r.meta, "Process mode", d.process_mode);
   metaRow(r.meta, "Access key", d.auth == null ? null : d.auth === "required" ? "required" : "off");
+  if (d.webui === "off") metaRow(r.meta, "Web UI", "off (API only)");
   metaRow(r.meta, "Uptime", d.uptime_s != null ? fmtDur(d.uptime_s) : null, d.uptime_source ? h("span", {class: "muted small", text: " (" + d.uptime_source + ")"}) : null);
   if (t === "kaggle") {
     metaRow(r.meta, "Time left", d.time_left_s != null ? fmtDur(d.time_left_s) : null, d.max_minutes != null ? h("span", {class: "muted small", text: d.max_minutes ? " of " + d.max_minutes + " min cap" : ""}) : null);
