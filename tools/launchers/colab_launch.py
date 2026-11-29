@@ -33,7 +33,8 @@ import vs_preflight as P  # noqa: E402
 import vs_remote  # noqa: E402
 from vs_common import (REPO_URL, read_relay_line, LaunchError, Reporter, Runner, append_history, common_args, confirm,  # noqa: E402
                        fetch_health, history_record, can_prompt, load_config, make_reporter, normalize_host, save_url,
-                       target_lock, visoswap_home, wait_until, write_private)
+                       target_lock, visoswap_home, wait_until, write_private,
+                       check_config_extra_models)
 
 REMOTE_REPO = "/content/visoswap"
 REMOTE_TOKEN = "/content/cf_token"
@@ -273,7 +274,7 @@ class Colab:
 
     def remote(self, name: str, script: str, timeout: int, **cfg) -> str:
         base = dict(repo_dir=REMOTE_REPO, token_file=REMOTE_TOKEN, api_key_file=REMOTE_API_KEY, ref=self.ref, repo_url=REPO_URL, subset="default",
-                    restart=False, restart_tunnel=False, profile=None, concurrency=None, wait=240, which=["uvicorn", "tunnel"], lines=60)
+                    restart=False, restart_tunnel=False, profile=None, concurrency=None, extra_models=None, wait=240, which=["uvicorn", "tunnel"], lines=60)
         base.update(cfg)
         d = Path(tempfile.mkdtemp(prefix="visoswap-colab-"))
         f = d / f"{name}.py"
@@ -375,12 +376,12 @@ class Colab:
                 raise LaunchError(why + " (stopped the install on the VM)",
                                   "see the 'deps' log; launch again, or Stop to release the GPU")
 
-    def models(self, limit: int = 3300):
+    def models(self, limit: int = 3300, extra_models=None):
         """Model download runs as a detached remote job; poll it with short execs until it reports OK/FAIL."""
         t0 = self.clock()
         self._drops = 0
         while True:
-            out = self._poll("models", vs_remote.MODELS, 400, poll=200)
+            out = self._poll("models", vs_remote.MODELS, 400, poll=200, extra_models=extra_models)
             if out is not None:
                 if self.run.dry_run or "VS_OK models" in out:
                     return
@@ -504,7 +505,8 @@ def settings_overrides(args, cfg) -> dict:
     if isinstance(conc, str) and conc.lower() != "auto":
         conc = int(conc) if conc.isdigit() else None
     prof = args.profile if args.profile is not None else {"1": True, "0": False}.get(cfg.get("VISOSWAP_PROFILE", ""))
-    return {"concurrency": conc, "profile": prof}
+    extra = args.extra_models if args.extra_models is not None else (cfg.get("VISOSWAP_EXTRA_MODELS") or None)
+    return {"concurrency": conc, "profile": prof, "extra_models": extra}
 
 
 def preflight(args, cfg, rep, run, co: Colab):
@@ -630,6 +632,7 @@ def store_cf_token(args, cfg, rep) -> dict:
 
 
 def launch(args, cfg, rep, run, co: Colab, fetch=vs_cf.default_fetch, home=None) -> dict:
+    check_config_extra_models(args, cfg)
     co.stage = "preflight"
     rep.step("Preflight: Colab CLI, login, compute units")
     preflight(args, cfg, rep, run, co)
@@ -656,7 +659,7 @@ def launch(args, cfg, rep, run, co: Colab, fetch=vs_cf.default_fetch, home=None)
     quick = cfg.get("TUNNEL_MODE") == "quick"
     url = None if quick else resolve_url(cfg, probe)
     healthy = bool(url and co.health(url))
-    knobs = args.concurrency is not None or args.profile is not None
+    knobs = args.concurrency is not None or args.profile is not None or args.extra_models is not None
     # an explicit key change, or a configured key the running backend does not enforce, needs a uvicorn restart
     key_change = bool(getattr(args, "api_key_file", None) or getattr(args, "no_api_key", False)
                       or (cfg.get("VISOSWAP_API_KEY_FILE") and healthy and auth_state(url) != "required"))
@@ -681,8 +684,9 @@ def launch(args, cfg, rep, run, co: Colab, fetch=vs_cf.default_fetch, home=None)
         co.deps()
     co.stage = "repo"
     repo_out = co.step("repo", vs_remote.REPO_STEP, 900)
+    overrides = settings_overrides(args, cfg)
     co.stage = "models"
-    co.models()
+    co.models(extra_models=overrides["extra_models"])
     if args.setup:
         return {"ok": True, "state": "provisioned", "summary": "Colab provisioning complete (session, deps, repo, models).", "tunnel": cfg.get("TUNNEL_MODE")}
     co.stage = "upload"
@@ -691,7 +695,7 @@ def launch(args, cfg, rep, run, co: Colab, fetch=vs_cf.default_fetch, home=None)
     code_changed = "VS_CHANGED 1" in (repo_out or "")
     extra = apply_api_key(args, cfg, rep, co)
     co.stage = "start"
-    out = co.step("start", vs_remote.START, 600, restart=bool(args.restart or code_changed or knobs), **settings_overrides(args, cfg), **extra)
+    out = co.step("start", vs_remote.START, 600, restart=bool(args.restart or code_changed or knobs), **overrides, **extra)
     if run.dry_run:
         return {"ok": True, "state": "dry-run", "summary": "dry run complete", "url": url}
     if quick:
@@ -778,6 +782,7 @@ def status(args, cfg, rep, run, co: Colab) -> dict:
 
 
 def restart(args, cfg, rep, run, co: Colab) -> dict:
+    check_config_extra_models(args, cfg)
     co.stage = "session"
     d = choose_session(co.sessions(), co.session)
     if d["action"] == "orphan":
@@ -791,8 +796,14 @@ def restart(args, cfg, rep, run, co: Colab) -> dict:
     url = None if cfg.get("TUNNEL_MODE") == "quick" or args.tunnel == "quick" else resolve_url(cfg, probe)
     co.stage = "upload"
     extra = apply_api_key(args, cfg, rep, co)
+    overrides = settings_overrides(args, cfg)
+    # A restart alone does not download models, so an extra value would make the
+    # startup check refuse the files it is now told to require. Download first.
+    if overrides["extra_models"] and overrides["extra_models"] != "none":
+        co.stage = "models"
+        co.models(extra_models=overrides["extra_models"])
     co.stage = "start"
-    out = co.step("start", vs_remote.START, 600, restart=True, **settings_overrides(args, cfg), **extra)
+    out = co.step("start", vs_remote.START, 600, restart=True, **overrides, **extra)
     if run.dry_run:
         return {"ok": True, "state": "dry-run", "summary": "dry run: would restart uvicorn and the tunnel inside the same session", "url": url}
     m = re.search(r"VS_QUICK_URL (\S+)", out)
