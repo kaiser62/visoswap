@@ -48,11 +48,15 @@ the launchers (`tools/launchers/`) and their live-test fixes, and the dashboard 
 ## 3. Backend facts that matter
 
 - Run locally: `MODELS_DIR=<models> uvicorn backend.main:app --host 127.0.0.1 --port 8000`. Health: `GET /api/health`
-  returns `{"status":"ok", ..., "concurrency":N, "auth":"required"|"off"}`.
+  returns `{"status":"ok", ..., "concurrency":N, "auth":"required"|"off", "webui":"on"|"off"}`.
 - **Auth**: env `VISOSWAP_API_KEY` (printable ASCII, no space `;` `,` `"` `\`; empty = off). Header `X-VisoSwap-Key` or
   cookie `visoswap_key` (login `POST /api/auth/session`). Open: `/api/health`, login, static web shell. Spec in
-  `docs/ios-app-plan.md` section 2.1. Known gaps: `/docs` and `/openapi.json` open, no login rate limit, a Kaggle
-  kernel without the secret attached runs with auth OFF on a public URL.
+  `docs/ios-app-plan.md` section 2.1. Known gaps: `/docs` and `/openapi.json` open (key-gated, not closed), no login
+  rate limit, a Kaggle kernel without the secret attached runs with auth OFF on a public URL.
+- **API-only** (`VISOSWAP_WEBUI=off`): `/`, `/mobile`, `/docs`, `/redoc`, `/openapi.json` and `/url=` are gone
+  (404 for a keyed caller, 401 for a keyless one because the middleware answers before routing), the static mount is
+  skipped, and a keyless boot is refused at settings construction. `/api/auth/session` stays: media elements need its
+  cookie. The mode is in `/api/health` so the dashboard, the iOS probe and both launchers can read it.
 - **Workers** (`backend/services/hardware.py`): process mode (one engine process per worker, GPU pinned by index) iff
   an NVIDIA GPU exists and CPUs >= 4; workers = max(2, min(cpus, 3*gpus)); thread mode otherwise (Mac default 4).
   Env overrides: `VISOSWAP_PROCESS_WORKERS=1|0|auto`, `GENERATION_CONCURRENCY`, `VISOSWAP_GPU_COUNT`.

@@ -21,7 +21,10 @@ Two separate launchers start the VisoSwap backend on a free cloud GPU and print 
 is the result; used by the web UI) - `--tunnel auto|named|quick` - `--concurrency N|auto` - `--profile/--no-profile` -
 `--no-clipboard`. Kaggle: `--max-minutes N`, `--accelerator t4x2|p100|<raw>`, `--models-dir`.
 Colab: `--ref <branch|tag|sha>`, `--gpu L4|T4|...` (new sessions only; **default L4**), `--session NAME` (default: the GPU name, e.g. `l4`), `--max-wait SECONDS`,
-`--logs [uvicorn|tunnel|both]`, `--refresh-token`. `--api-key-file PATH` / `--no-api-key`: require (or drop) the shared access key
+`--logs [uvicorn|tunnel|both]`, `--refresh-token`. `--webui` / `--no-webui`: serve the browser UI, or
+serve **nothing but the API** (`VISOSWAP_WEBUI=off`). API only means no `/`, no `/mobile`, no docs, no `/url=`
+shortcut, and it forces the access key on: the backend refuses to boot keyless in that mode, and so do both
+launchers. `--api-key-file PATH` / `--no-api-key`: require (or drop) the shared access key
 (`VISOSWAP_API_KEY`). The file must be mode 600; it is uploaded to `/content/api_key` (600) and read by the start
 script straight into the uvicorn environment, never into argv, logs or the state file. Setting or removing it restarts
 uvicorn, and the launcher then confirms `/api/health` reports `auth` as expected. `VISOSWAP_API_KEY_FILE` in
@@ -166,8 +169,10 @@ the launcher recorded), Colab uses the uvicorn process age; unknown values read 
 while an action runs.
 
 - **Start / Restart / Stop**: Stop asks for confirmation. Options (fixed lists only, no free-form flags): Colab GPU L4/T4
-  (new session only), concurrency, profiling, access key on/off (uses `~/.visoswap/api_key`); Kaggle concurrency,
-  profiling, max minutes. The live job log streams below the cards.
+  (new session only), concurrency, profiling, access key on/off (uses `~/.visoswap/api_key`), Web UI on/off; Kaggle
+  concurrency, profiling, Web UI on/off, max minutes. Choosing "API only" turns the access key on with it, and the
+  card then shows `Web UI: off (API only)` and stops offering the `/mobile` link (there is no page to open).
+  Both launchers confirm the mode from `/api/health` after starting, so a cached bundle cannot quietly keep the UI up. The live job log streams below the cards.
 - **Quotas**: Kaggle GPU hours with reset date, Colab compute units with burn rate and hours left. Cached 10 min,
   refresh button, warning when low (`QUOTA_LOW_HOURS`, `QUOTA_LOW_UNITS`).
 - **Logs**: launcher job log (kept across restarts), Kaggle kernel log, Colab uvicorn and tunnel logs; tail 10-1000 lines;
