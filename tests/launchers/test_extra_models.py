@@ -291,3 +291,19 @@ def test_kaggle_notebook_sets_the_env_before_repair():
                       if "os.environ['MODELS_SUBSET'] = MODEL_SUBSET" in "".join(c["source"]))
     assert "EXTRA_MODELS = ''" in model_cell
     assert model_cell.index("os.environ['VISOSWAP_EXTRA_MODELS']") < model_cell.index("repair(models_dir")
+
+
+def test_a_launcher_without_the_visoswap_package_still_takes_extra_models(tmp_path):
+    """The dashboard container has tools/launchers and the notebook only."""
+    import shutil, subprocess, sys
+    from pathlib import Path
+    src = Path(__file__).resolve().parents[2] / "tools" / "launchers"
+    dst = tmp_path / "repo" / "tools" / "launchers"
+    shutil.copytree(src, dst, ignore=shutil.ignore_patterns("__pycache__"))
+    code = ("import sys; sys.path.insert(0, sys.argv[1]); import vs_common as C\n"
+            "print(C.extra_models_arg('GFPGANv1.4, FaceLandmark5,GFPGANv1.4'))\n"
+            "print(C.extra_models_arg('none'))\n"
+            "try: C.extra_models_arg('bad name;rm')\n"
+            "except Exception as e: print(type(e).__name__)\n")
+    r = subprocess.run([sys.executable, "-I", "-S", "-c", code, str(dst)], capture_output=True, text=True, cwd=tmp_path, timeout=60)
+    assert r.stdout.split() == ["GFPGANv1.4,FaceLandmark5", "none", "ArgumentTypeError"], r.stdout + r.stderr

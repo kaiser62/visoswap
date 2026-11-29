@@ -432,6 +432,15 @@ def extra_models_arg(v: str) -> str:
     sys.path.insert(0, str(REPO_ROOT))
     try:
         from visoswap.models.manifest import validate_extra_names
+    except ModuleNotFoundError as e:
+        if (e.name or "").split(".")[0] != "visoswap":
+            raise
+        # The dashboard container ships only tools/launchers and the notebook. Check the shape here;
+        # the model bootstrap on the GPU machine rejects a name the manifest does not track.
+        bad = [n for n in names if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", n)]
+        if bad:
+            raise argparse.ArgumentTypeError(f"not a model name: {bad[0][:64]!r}")
+        return ",".join(dict.fromkeys(names))
     finally:
         sys.path.pop(0)
     try:
