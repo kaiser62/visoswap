@@ -11,6 +11,8 @@ protocol DashboardAPI: Sendable {
     func start(target: String, options: DashboardStartOptions) async throws -> String
     func restart(target: String, options: DashboardStartOptions) async throws -> String
     func stop(target: String) async throws -> String
+    /// Colab only: obtain and provision a GPU now (`--setup`), leaving the backend down.
+    func provision(target: String) async throws -> String
     func login(target: String) async throws -> String
     func answer(job: String, value: String) async throws
     func cancel(job: String) async throws

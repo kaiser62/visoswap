@@ -32,6 +32,7 @@ private final class StubDashboard: DashboardAPI, @unchecked Sendable {
     func start(target: String, options: DashboardStartOptions) async throws -> String { record("start:\(target)"); if let error { throw error }; return "j1" }
     func restart(target: String, options: DashboardStartOptions) async throws -> String { record("restart:\(target)"); return "j1" }
     func stop(target: String) async throws -> String { record("stop:\(target)"); return "j1" }
+    func provision(target: String) async throws -> String { record("provision:\(target)"); if let error { throw error }; return "j1" }
     func login(target: String) async throws -> String { record("login:\(target)"); return "j1" }
     func answer(job: String, value: String) async throws { record("answer") }
     func cancel(job: String) async throws { record("cancel") }
@@ -178,6 +179,25 @@ struct LauncherModelTests {
         #expect(m.jobs["colab"]?.isFinished == true && m.jobs["colab"]?.lines.last == "step 3" && m.jobs["colab"]?.ok == true)
         #expect(!m.hasActiveJob)
         #expect(stub.calls.contains("job:2"))
+    }
+
+    @Test func provisionHoldsAGpuAsAJob() async {
+        let (m, stub, _) = makeModel()
+        await m.refresh()
+        await m.provision("colab")
+        #expect(stub.calls.contains("provision:colab"))
+        #expect(m.jobs["colab"]?.action == "provision")      // the card follows it like start/restart
+        await m.pollOnce()
+        #expect(m.jobs["colab"]?.isFinished == true)
+    }
+
+    @Test func provisionErrorLandsOnTheCard() async {
+        let stub = StubDashboard()
+        let (m, _, _) = makeModel(stub: stub)
+        await m.refresh()
+        stub.error = APIError(status: 400, message: "provision takes no options", kind: .http)
+        await m.provision("colab")
+        #expect(m.actionErrors["colab"] == "provision takes no options")
     }
 
     @Test func busyConflictShowsOnTheCardNotAsABanner() async {
