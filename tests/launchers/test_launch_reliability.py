@@ -195,6 +195,31 @@ def _adoptable(tmp_path, monkeypatch, sessions=ORPHAN, endpoint="gpu-l4-other"):
     return co, clk, d
 
 
+def test_the_cli_does_not_retry_inside_one_new(tmp_path, monkeypatch):
+    """One attempt per `colab new`: the launcher's loop owns the cadence and can adopt between tries.
+
+    The CLI defaults to 3 internal retries backing off 10s -> 40s, so one call can block for over a
+    minute while the outer loop learns nothing, and a GPU that appears mid-wait goes unnoticed.
+    """
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions="")
+    seen = []
+    real = co.run.run
+
+    def spy(argv, **kw):
+        seen.append((list(argv)[1:2], kw.get("env")))
+        return real(argv, **kw)
+    co.run.run = spy
+    monkeypatch.setenv("FAKE_NEW_FAIL", "1")
+    with pytest.raises(C.LaunchError):
+        co.ensure_session(20)
+    news = [env for arg, env in seen if arg == ["new"]]
+    assert news, "no `colab new` ran"
+    for env in news:
+        assert env == {"COLAB_CLI_ASSIGN_RETRIES": "0", "COLAB_CLI_RETRY_BACKOFF": "0"}
+    # and the knobs do not leak into read-only calls
+    assert all(env is None for arg, env in seen if arg == ["sessions"])
+
+
 def _adopted(d):
     return (d / "adopt_store.json").exists() and json.loads((d / "adopt_store.json").read_text())
 

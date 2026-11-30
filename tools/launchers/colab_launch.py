@@ -200,8 +200,17 @@ class Colab:
         self._listing_error = ""             # why the last `sessions` attempt was unknown
         self.heartbeat_s, self._drops = HEARTBEAT_S, 0
 
+    # The CLI retries a capacity failure *inside* one `colab new` (COLAB_CLI_ASSIGN_RETRIES=3, exponential
+    # backoff from COLAB_CLI_RETRY_BACKOFF=10s), so a single call can sit there for 10+20+40s while this
+    # launcher's own loop waits for it and reports nothing. Measured: "Assignment request failed; retrying
+    # in 40s". One attempt per process, so the loop here decides the cadence and can re-check for a session
+    # between tries -- which also means a GPU that appears mid-wait is adopted instead of missed.
+    CLI_ENV = {"COLAB_CLI_ASSIGN_RETRIES": "0", "COLAB_CLI_RETRY_BACKOFF": "0"}
+
     def c(self, *args, mutating=False, timeout=120):
-        r = self.run.run([self.exe, *args], mutating=mutating, timeout=timeout)
+        # Runner merges `env` over os.environ, so only the retry knobs are added, never a bare dict.
+        r = self.run.run([self.exe, *args], mutating=mutating, timeout=timeout,
+                         env=self.CLI_ENV if args[:1] == ("new",) else None)
         if r.rc == 127:
             raise LaunchError("colab CLI not found", "uv tool install google-colab-cli  (or set COLAB_BIN), then run `colab usage` once to log in")
         if r.rc != 0 and auth_problem(r.out):
