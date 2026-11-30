@@ -120,3 +120,22 @@ struct ResultsFileNameTests {
         #expect(ResultsModel.fileName(base: "///", partial: false) == "VisoSwap.mp4")
     }
 }
+
+@MainActor
+struct JobLineCollapseTests {
+    @Test func aRunOfIdenticalLinesBecomesOneWithACount() {
+        // A retry loop prints the same two lines twenty times; showing the last eight read as eight failures.
+        let lines = Array(repeating: "attempt 9: Colab refused the assignment", count: 6)
+        #expect(JobRows.collapse(lines[...]) == "attempt 9: Colab refused the assignment  (x6)")
+    }
+
+    @Test func distinctLinesAreLeftAlone() {
+        let lines = ["a", "b", "c"]
+        #expect(JobRows.collapse(lines[...]) == "a\nb\nc")
+    }
+
+    @Test func repeatedRunsCollapseIndependently() {
+        let lines = ["try 1", "try 1", "try 2", "try 2", "try 2", "done"]
+        #expect(JobRows.collapse(lines[...]) == "try 1  (x2)\ntry 2  (x3)\ndone")
+    }
+}

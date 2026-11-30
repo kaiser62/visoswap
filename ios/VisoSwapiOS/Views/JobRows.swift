@@ -26,7 +26,7 @@ struct JobRows: View {
             }
             if let e = job.error, !e.isEmpty { Text(e).font(.caption).foregroundStyle(.vsBad) }
             if !job.lines.isEmpty {
-                Text(job.lines.suffix(8).joined(separator: "\n"))
+                Text(Self.collapse(job.lines.suffix(8)))
                     .font(.caption2.monospaced())
                     .foregroundStyle(.vsMuted)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -35,6 +35,16 @@ struct JobRows: View {
                     .textSelection(.enabled)
             }
         }
+    }
+
+    /// Retry loops repeat themselves: eight lines of "attempt 9: ... refused" hide the one line that
+    /// matters and read like eight separate failures. Collapse a run of identical lines to `xN`.
+    static func collapse(_ lines: ArraySlice<String>) -> String {
+        var out: [(String, Int)] = []
+        for line in lines {
+            if let last = out.last, last.0 == line { out[out.count - 1].1 += 1 } else { out.append((line, 1)) }
+        }
+        return out.map { $0.1 > 1 ? "\($0.0)  (x\($0.1))" : $0.0 }.joined(separator: "\n")
     }
 
     private var title: String {
