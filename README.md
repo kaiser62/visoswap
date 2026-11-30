@@ -35,6 +35,20 @@ Set `VISOSWAP_API_KEY` to require a key on the API, WebSockets and `/url=` short
 - **Colab**: no notebook lives in this repo. The Colab launcher/agent script must pass `VISOSWAP_API_KEY` through
   to the `uvicorn backend.main:app` process environment (e.g. `os.environ['VISOSWAP_API_KEY'] = userdata.get('VISOSWAP_API_KEY')`).
 
+### API-only mode (no web UI)
+
+`VISOSWAP_WEBUI=off` turns the browser surface off entirely: no `/` page, no `/mobile`, no `/docs` or
+`/openapi.json`, no `/url=` shortcut. Only the API is served, and it requires the key — the backend refuses to
+boot if it is off with no `VISOSWAP_API_KEY`, because an API-only backend with no key is an open GPU. `/api/health`
+reports `webui: "on"|"off"` alongside `auth`.
+
+`/api/auth/session` stays available on purpose: media elements (`AVPlayer`, `<img>`) authenticate with its cookie
+and cannot send a header. Documented answer pair: `/docs` is **401** without the key (the auth middleware runs
+before routing) and **404** with it (the route is not registered).
+
+From the launchers: `--no-webui`, or the "Web UI: API only" option in the dashboard and the iOS Launcher tab.
+Both force the access key on with it.
+
 **One-click launchers** (Kaggle and Colab, with provisioning, plus an optional local web UI to run
 them from your phone): `tools/launchers/kaggle-launch.sh`, `tools/launchers/colab-launch.sh`.
 See [docs/launchers.md](docs/launchers.md).
