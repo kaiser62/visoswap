@@ -76,6 +76,26 @@ button and, after the login succeeds, re-posts the blocked action by itself.
 **Compute units.** An L4 session burns Colab compute units for as long as it exists (the rate is whatever `colab usage`
 reports; it is logged on creation). T4 is cheaper (`--gpu T4`). The launcher never stops a session by itself; `--down` does.
 
+**Reuse before requesting (adoption).** `colab new` races for capacity and fails with `Service Unavailable` while Google
+has no L4 free; the same account can still hold an L4 that the CLI has no record of (started from the Colab web UI, or left
+by a launcher run that died after assigning). The CLI prints such a runtime as an *orphan* row, whose name is the literal
+`?`:
+
+```
+[?] gpu-l4-s-abc123 | Hardware: L4 | Shape: Standard | Variant: GPU
+```
+
+Every `-s <name>` command refuses it (`Session '?' not found`), and `colab stop` cannot end it either, so the GPU keeps
+burning units while nothing can use it. The launcher therefore *adopts* it first: it lists the assignments on the server,
+writes the one it found into the CLI's own session store (`~/.config/colab-cli/sessions.json`, via
+`tools/launchers/vs_colab_adopt.py`), and only then plans the remote steps. Adoption allocates nothing and spends no
+compute units, so it cannot fail for capacity, and the re-minted proxy token keeps working because the CLI refreshes by
+endpoint. Precedence: a session named `--session`/`COLAB_SESSION` is always reused as is; otherwise a single orphan is
+adopted; a single normal session is reused; nothing at all means `colab new` with retries. `--status` and `--check` are
+read-only and *report* the orphan (`state: ORPHAN`, plus `orphan_endpoint`) instead of writing the store. The adopted
+hardware wins: if the runtime is a T4 and you asked for an L4, the launcher logs that and carries on rather than throwing
+away a working GPU.
+
 `--restart` keeps your tuning. Precedence for `GENERATION_CONCURRENCY`, `VISOSWAP_PROFILE` and the other whitelisted
 settings: flags (`--concurrency N|auto`, `--profile/--no-profile`) > `colab.env` (`GENERATION_CONCURRENCY`,
 `VISOSWAP_PROFILE`) > the environment of the running uvicorn (read from `/proc` before it is killed; only whitelisted
@@ -129,6 +149,8 @@ a GPU with retries every 30 s up to `--max-wait` (re-checking `colab sessions` a
 | Browser shows Cloudflare 1033 / 502 | tunnel or uvicorn still starting (about 5 min); health only counts when the body has `"status":"ok"` |
 | `--concurrency/--profile` refused on a running kernel | they only apply to a new kernel: add `--restart` |
 | Colab: no GPU after N minutes (`Service Unavailable`) | capacity is scarce; retry later, raise `--max-wait`, or switch `--gpu T4`/`L4`. `Backend rejected accelerator ... quota or entitlement` fails at once (not retried): use `--gpu T4` |
+| Colab: `Session '?' not found` | an orphan runtime (assigned on the server, unknown to the CLI). Launch once to adopt it, or `--down` to release it; `--status` shows it as `ORPHAN` |
+| Colab: `state: ORPHAN` in `--status` | a GPU is burning units with no local session: Start or Stop from the dashboard (or just launch) adopts it first; nothing is allocated |
 | Colab `no session has a GPU` | it was created as CPU: `--down` then launch |
 | Colab "N sessions exist and none is named" | set `COLAB_SESSION` in `colab.env`; no second session is ever created |
 | Colab remote step failed | steps are idempotent: re-run; `--logs both` for uvicorn/tunnel logs |
@@ -173,6 +195,9 @@ while an action runs.
   concurrency, profiling, Web UI on/off, max minutes. Choosing "API only" turns the access key on with it, and the
   card then shows `Web UI: off (API only)` and stops offering the `/mobile` link (there is no page to open).
   Both launchers confirm the mode from `/api/health` after starting, so a cached bundle cannot quietly keep the UI up. The live job log streams below the cards.
+- **Untracked GPU**: a Colab runtime that exists on the server but not in the CLI's session store shows as
+  `Untracked GPU` (orange) instead of `Down`, with a warning that it burns compute units. Start or Stop adopts it first,
+  so the GPU becomes usable and stoppable from the dashboard and the iOS app without allocating anything.
 - **Quotas**: Kaggle GPU hours with reset date, Colab compute units with burn rate and hours left. Cached 10 min,
   refresh button, warning when low (`QUOTA_LOW_HOURS`, `QUOTA_LOW_UNITS`).
 - **Logs**: launcher job log (kept across restarts), Kaggle kernel log, Colab uvicorn and tunnel logs; tail 10-1000 lines;

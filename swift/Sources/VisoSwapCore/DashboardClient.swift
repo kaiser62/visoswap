@@ -19,7 +19,7 @@ public struct DashboardHealth: Decodable, Sendable, Equatable {
 
 public struct DashboardTarget: Decodable, Sendable, Equatable {
     public var target: String?
-    /// down, starting, queued, running, healthy, stopping, error, unknown.
+    /// down, orphan, starting, queued, running, healthy, stopping, error, unknown.
     public var state: String
     public var stateHelp: String?
     public var rawState: String?
@@ -42,6 +42,9 @@ public struct DashboardTarget: Decodable, Sendable, Equatable {
     public var maxMinutes: Int?
     public var timeLeftS: Int?
     public var warnings: [String]
+    /// Set when state == "orphan": the assigned endpoint the dashboard cannot manage yet.
+    public var orphanEndpoint: String?
+    public var adoptable: Bool?
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -67,11 +70,14 @@ public struct DashboardTarget: Decodable, Sendable, Equatable {
         maxMinutes = try? c.decodeIfPresent(Int.self, forKey: .maxMinutes)
         timeLeftS = try? c.decodeIfPresent(Int.self, forKey: .timeLeftS)
         warnings = (try? c.decodeIfPresent([String].self, forKey: .warnings)) ?? []
+        orphanEndpoint = try? c.decodeIfPresent(String.self, forKey: .orphanEndpoint)
+        adoptable = try? c.decodeIfPresent(Bool.self, forKey: .adoptable)
     }
 
     private enum Keys: String, CodingKey {
         case target, state, stateHelp, rawState, pending, summary, error, next, url, healthy, busy, busyAction
         case ageS, health, concurrency, auth, webui, gpu, uptimeS, maxMinutes, timeLeftS, warnings
+        case orphanEndpoint, adoptable
     }
 }
 

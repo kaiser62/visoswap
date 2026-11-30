@@ -34,6 +34,24 @@ struct DashboardClientTests {
         #expect(t.state == "unknown" && t.uptimeS == nil && t.warnings.isEmpty && !t.healthy)
     }
 
+    @Test func dashboardDecodesAnUntrackedGpuCard() async throws {
+        // the dashboard reports a Colab runtime that exists on the server but not in the CLI's store
+        let body = #"""
+        {"targets":{"colab":{"state":"orphan","state_help":"a GPU is assigned but nothing tracks it","healthy":false,
+          "busy":false,"warnings":["A Colab GPU is assigned on the server but this dashboard has no session for it."],
+          "orphan_endpoint":"gpu-l4-s-x","adoptable":true,"pending":false,"summary":"","error":"","next":""}}}
+        """#
+        let (_, c) = make { _ in .json(body) }
+        let t = try #require(try await c.dashboard().targets["colab"])
+        #expect(t.state == "orphan" && !t.healthy && !t.busy)
+        #expect(t.orphanEndpoint == "gpu-l4-s-x" && t.adoptable == true)
+        #expect(t.warnings.count == 1 && t.url == nil)
+        // absent fields stay absent rather than becoming a guess
+        let (_, plain) = make { _ in .json(DashboardFixtures.dashboard) }
+        let p = try #require(try await plain.dashboard().targets["colab"])
+        #expect(p.orphanEndpoint == nil && p.adoptable == nil)
+    }
+
     @Test func refreshFlagIsSentAsQuery() async throws {
         let (s, c) = make { _ in .json(DashboardFixtures.dashboard) }
         _ = try await c.dashboard(refresh: true)

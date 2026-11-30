@@ -28,6 +28,7 @@ from typing import Dict, List, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import vs_cf  # noqa: E402
+import vs_colab_adopt  # noqa: E402
 import vs_preflight as P  # noqa: E402
 import vs_remote  # noqa: E402
 from vs_common import (REPO_URL, read_relay_line, LaunchError, Reporter, Runner, common_args, confirm, fetch_health,  # noqa: E402
@@ -57,14 +58,27 @@ def parse_sessions(out: str) -> List[Dict[str, str]]:
 
 
 def choose_session(sessions: List[Dict[str, str]], wanted: str) -> Dict[str, str]:
-    """Returns {'action': 'reuse'|'create'|'abort', 'session': name, 'why': ...}. Never 'create' when one exists."""
+    """Returns {'action': 'reuse'|'adopt'|'create'|'abort', 'session': name, 'why': ...}. Never 'create' when one exists.
+
+    'adopt' means a runtime exists on the server that the CLI does not know about yet (it prints such a
+    row as `[?] <endpoint> ...`). It must be claimed by endpoint before anything else: the name is the
+    literal '?' and every `-s <name>` command refuses it, so the GPU is unusable until it is adopted.
+    """
     for s in sessions:
         if s["name"] == wanted:
             return {"action": "reuse", "session": wanted}
     if len(sessions) == 1:
-        return {"action": "reuse", "session": sessions[0]["name"], "why": f"adopting the only existing session '{sessions[0]['name']}'"}
+        one = sessions[0]
+        if vs_colab_adopt.is_orphan(one):
+            return {"action": "adopt", "session": wanted, "endpoint": one["id"], "hardware": one.get("hardware", ""),
+                    "why": f"a {one.get('hardware') or 'GPU'} is assigned on the server but unknown to the CLI; adopting it (allocates nothing)"}
+        return {"action": "reuse", "session": one["name"], "why": f"adopting the only existing session '{one['name']}'"}
     if not sessions:
         return {"action": "create", "session": wanted}
+    orphans = [s for s in sessions if vs_colab_adopt.is_orphan(s)]
+    if orphans:
+        return {"action": "abort", "session": wanted,
+                "why": f"{len(sessions)} sessions exist, {len(orphans)} of them unknown to the CLI (shown as '?'), and none is named '{wanted}'"}
     return {"action": "abort", "session": wanted,
             "why": f"{len(sessions)} sessions exist and none is named '{wanted}'"}
 
@@ -128,11 +142,70 @@ class Colab:
     def sessions(self) -> List[Dict[str, str]]:
         return parse_sessions(self.c("sessions").out)
 
+    def adopt(self, endpoint: str, name: str) -> dict:
+        """Claim an existing server-side runtime as a local session (allocates nothing, costs no compute units).
+
+        Runs vs_colab_adopt.ADOPT_SRC with the interpreter that owns the `colab` script: that is the only
+        one with `colab_cli` importable here, and it is what `colab` itself will use to read the store back.
+        """
+        if self.run.dry_run:
+            self.rep.log(f"[dry-run] would adopt the existing Colab runtime {endpoint} as session '{name}'")
+            return {"ok": True, "summary": "dry run", "endpoint": endpoint, "name": name}
+        d = Path(tempfile.mkdtemp(prefix="visoswap-adopt-"))
+        f = d / "adopt_session.py"
+        try:
+            f.write_text(vs_colab_adopt.ADOPT_SRC)
+            os.chmod(f, 0o600)
+            r = self.run.run([vs_colab_adopt.python_for(self.exe), str(f), endpoint, name],
+                             mutating=True, timeout=120)
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+        got = vs_colab_adopt.parse_result(r.out)
+        if not got["ok"]:
+            raise LaunchError("could not adopt the existing Colab runtime: " + got.get("error", "unknown error"),
+                              "it may have expired; run `colab sessions` to check, then launch again")
+        return got
+
+    def claim(self) -> Optional[str]:
+        """Adopt whatever `choose_session` found, in place. Returns the session name, or None when there is nothing to adopt."""
+        d = choose_session(self.sessions(), self.session)
+        if d["action"] != "adopt":
+            return None
+        self.rep.step(d.get("why") or "adopting the existing Colab runtime")
+        got = self.adopt(d["endpoint"], self.session)
+        self.session = got.get("name") or self.session
+        hw = got.get("accelerator") or d.get("hardware") or "GPU"
+        self.rep.log(f"adopted {hw} session '{self.session}' -> {got.get('endpoint')} (nothing allocated, no compute units spent)")
+        if self.gpu and hw and self.gpu.upper() not in str(hw).upper():
+            self.rep.log(f"note: the adopted runtime is {hw}, not {self.gpu}; using it as is (--down first to change GPU)")
+        return self.session
+
+    def resolve(self, adopt: bool = True) -> Dict[str, str]:
+        """Settle the session for one command: reuse, create, abort -- and adopt when needed.
+
+        `adopt=False` is for the read-only commands (--status, --check): they must not write to the CLI's
+        session store, so they report the orphan instead of claiming it.
+        """
+        d = choose_session(self.sessions(), self.session)
+        if d["action"] == "adopt":
+            if not adopt:
+                return d
+            self.claim()
+            return {"action": "reuse", "session": self.session}
+        if d["action"] == "reuse":
+            self.session = d["session"]
+        return d
+
     def ensure_session(self, max_wait: int) -> str:
         sess = self.sessions()
         d = choose_session(sess, self.session)
         if d["action"] == "abort":
             raise LaunchError(d["why"], "set COLAB_SESSION in ~/.visoswap/colab.env to the session to use; the launcher never creates a second one")
+        if d["action"] == "adopt":
+            # A runtime is already assigned (and already burning units): claim it instead of competing for a
+            # new one. Allocation is what fails with 503; adoption is a listing call and cannot fail for capacity.
+            self.claim()
+            return self.session
         if d["action"] == "reuse":
             self.session = d["session"]
             self.rep.log(d.get("why") or f"reusing session '{self.session}'")
@@ -154,17 +227,18 @@ class Colab:
         t0, n = self.clock(), 0
         while True:
             n += 1
-            # a failed-looking `new` may have succeeded: always re-check first
-            if choose_session(self.sessions(), self.session)["action"] != "create":
+            # a failed-looking `new` may have succeeded, and another client (browser, second machine) may have
+            # taken the GPU meanwhile: always re-check, and adopt whatever appeared instead of trying again.
+            if self._settle():
                 self.rep.log(f"session available after {n - 1} attempt(s)")
                 return self.session
             r = self.c("new", "-s", self.session, "--gpu", self.gpu, mutating=True, timeout=300)
             why = re.search(r"Service Unavailable|Backend rejected[^\n]*|quota[^.\n]*|[A-Za-z]*Error[^|\n]*", r.out)
-            if re.search(r"rejected accelerator|quota or entitlement", r.out, re.I) and choose_session(self.sessions(), self.session)["action"] == "create":
+            if re.search(r"rejected accelerator|quota or entitlement", r.out, re.I) and not self._settle():
                 # a permanent refusal for this account/GPU, not a capacity blip: retrying for 30 minutes cannot help
                 raise LaunchError(f"Colab refused a {self.gpu} for this account: " + (why.group(0)[:160] if why else "quota or entitlement"),
                                   "try --gpu T4 (free tier) or check your compute units / Colab plan")
-            if choose_session(self.sessions(), self.session)["action"] != "create":
+            if self._settle():
                 self.rep.log(f"attempt {n}: {self.gpu} assigned")
                 return self.session
             self.rep.log(f"attempt {n}: {why.group(0) if why else (r.out.splitlines() or ['no output'])[-1][:80]}")
@@ -172,6 +246,18 @@ class Colab:
                 raise LaunchError(f"no {self.gpu} became available within {max_wait // 60} min",
                                   "retry later, raise --max-wait, or try the other GPU (--gpu T4 / --gpu L4); capacity is often short at peak hours")
             self.sleep(RETRY_INTERVAL_S)
+
+    def _settle(self) -> bool:
+        """True when a usable local session exists now; adopts a server-side one on the way.
+
+        Unlike a bare `choose_session(...) != 'create'` check this also claims an orphan, so a runtime that
+        appeared mid-loop is used rather than reported as available under a name ('?') that cannot be used.
+        """
+        d = choose_session(self.sessions(), self.session)
+        if d["action"] == "adopt":
+            self.claim()
+            return True
+        return d["action"] == "reuse"
 
     def remote(self, name: str, script: str, timeout: int, **cfg) -> str:
         base = dict(repo_dir=REMOTE_REPO, token_file=REMOTE_TOKEN, api_key_file=REMOTE_API_KEY, ref=self.ref, repo_url=REPO_URL, subset="default",
@@ -370,6 +456,10 @@ def check(args, cfg, rep, run, co: Colab) -> dict:
             probe = co.probe()
             vm = bool(probe.get("token_file"))
             checks.append(P.Check("colab.session", "Colab session", "ok", f"'{co.session}' ({probe.get('gpu') or 'no GPU'})", blocking=False))
+        elif d["action"] == "adopt":
+            checks.append(P.Check("colab.session", "Colab session", "warn",
+                                  f"a {d.get('hardware') or 'GPU'} is assigned on the server but unknown to the CLI; "
+                                  f"launch adopts it (allocates nothing)", blocking=False))
         else:
             checks.append(P.Check("colab.session", "Colab session", "missing", "no session yet; launch requests a GPU (retries, up to --max-wait)", blocking=False))
     checks.append(P.cloudflare_check("colab", cfg, vm))
@@ -544,6 +634,13 @@ def finish(args, url, rep) -> dict:
 def status(args, cfg, rep, run, co: Colab) -> dict:
     sess = co.sessions()
     d = choose_session(sess, co.session)
+    if d["action"] == "adopt":
+        # read-only: report it, never write the CLI's session store from --status (launch adopts it)
+        hw = d.get("hardware") or "GPU"
+        return {"ok": True, "state": "ORPHAN", "healthy": False, "url": public_url(cfg), "configured": bool(public_url(cfg)),
+                "session": None, "orphan_endpoint": d.get("endpoint"), "gpu": hw, "adoptable": True,
+                "summary": f"a {hw} is assigned on the server ({d.get('endpoint')}) but no local session tracks it; "
+                           f"it burns compute units and cannot be stopped from here until launched (which adopts it)"}
     if d["action"] != "reuse":
         return {"ok": True, "state": "NO_SESSION", "healthy": False, "url": public_url(cfg), "configured": bool(public_url(cfg)),
                 "summary": "no Colab session; launch to create one"}
@@ -560,10 +657,9 @@ def status(args, cfg, rep, run, co: Colab) -> dict:
 
 
 def restart(args, cfg, rep, run, co: Colab) -> dict:
-    d = choose_session(co.sessions(), co.session)
+    d = co.resolve()          # adopts an orphan rather than leaving it unusable
     if d["action"] != "reuse":
         raise LaunchError("no Colab session to restart processes in", "run the launcher without --restart to create one")
-    co.session = d["session"]
     probe = co.probe()
     url = None if cfg.get("TUNNEL_MODE") == "quick" or args.tunnel == "quick" else resolve_url(cfg, probe)
     extra = apply_api_key(args, cfg, rep, co)
@@ -584,10 +680,9 @@ def restart(args, cfg, rep, run, co: Colab) -> dict:
 
 
 def down(args, cfg, rep, run, co: Colab) -> dict:
-    d = choose_session(co.sessions(), co.session)
+    d = co.resolve()          # adopting is how `down` can stop a runtime the CLI could not name before
     if d["action"] != "reuse":
         return {"ok": True, "state": "NO_SESSION", "summary": "no session to stop"}
-    co.session = d["session"]
     if not confirm(f"Stop Colab session '{co.session}'? The backend goes offline and a new T4 may be hard to get.", args.yes, rep):
         return {"ok": True, "state": "RUNNING", "summary": "aborted"}
     co.stop_session()
@@ -597,10 +692,9 @@ def down(args, cfg, rep, run, co: Colab) -> dict:
 
 
 def logs(args, co: Colab) -> dict:
-    d = choose_session(co.sessions(), co.session)
+    d = co.resolve()
     if d["action"] != "reuse":
         raise LaunchError("no Colab session", "launch first")
-    co.session = d["session"]
     out = co.remote("logs", vs_remote.LOGS, 120, which=["uvicorn", "tunnel"] if args.logs == "both" else [args.logs], lines=args.lines)
     lines = [l[:500] for l in out.splitlines() if not l.startswith("VS_")]
     if not getattr(args, "json", False):

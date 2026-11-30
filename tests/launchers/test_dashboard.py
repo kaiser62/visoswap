@@ -209,6 +209,20 @@ def test_compose_colab_process_mode_and_session_only_warning():
     assert so["state"] == "down" and "compute units" in so["warnings"][0]
 
 
+def test_compose_colab_orphan_state_is_visible_and_stoppable():
+    """An untracked server-side GPU burns units; the card must say so, not show a plain 'down'."""
+    orph = {"ok": True, "state": "ORPHAN", "healthy": False, "gpu": "L4", "adoptable": True, "orphan_endpoint": "gpu-l4-s-x",
+            "summary": "a L4 is assigned on the server"}
+    c = D.compose_target("colab", orph, None, {}, None, 5.0)
+    assert c["state"] == "orphan" and c["state_help"] == D.STATE_HELP["orphan"]
+    assert c["orphan_endpoint"] == "gpu-l4-s-x" and c["adoptable"] is True
+    assert "no session for it" in c["warnings"][0] and "compute units" in c["warnings"][0]
+    assert c["healthy"] is False and c["url"] is None
+    # a busy stop still reads as stopping: the pending action wins over the reported state
+    assert D.compose_target("colab", orph, None, {}, "stop", 5.0)["state"] == "stopping"
+    assert "orphan" in D.STATES == ("down", "orphan", "starting", "queued", "running", "healthy", "stopping", "error", "unknown")
+
+
 def test_quota_view_thresholds():
     ok = lambda rem: {"ok": True, "quota": {"gpu": {"used": 30 - rem, "remaining": rem, "total": 30.0, "refresh_at": "x"}}}
     assert D.quota_view("kaggle", ok(18.9))["warn"] is None

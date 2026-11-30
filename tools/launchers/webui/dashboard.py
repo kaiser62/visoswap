@@ -16,9 +16,10 @@ from vs_common import http_get, write_private
 
 KAGGLE_DEFAULT_MAX_MIN = 90        # MAX_RUNTIME_MIN in visoswap_kaggle.ipynb
 HEALTH_KEYS = ("status", "concurrency", "auth", "webui", "default_backend", "version", "ffmpeg", "ytdlp")
-STATES = ("down", "starting", "queued", "running", "healthy", "stopping", "error", "unknown")
+STATES = ("down", "orphan", "starting", "queued", "running", "healthy", "stopping", "error", "unknown")
 STATE_HELP = {
-    "down": "not running", "starting": "an action is starting it", "queued": "waiting for a GPU", "running": "running, backend not answering yet",
+    "down": "not running", "orphan": "a GPU is assigned but nothing tracks it", "starting": "an action is starting it",
+    "queued": "waiting for a GPU", "running": "running, backend not answering yet",
     "healthy": "running and answering", "stopping": "being stopped", "error": "needs attention", "unknown": "checking...",
 }
 
@@ -191,6 +192,8 @@ def normalize_state(target: str, status: Optional[dict], busy_action: Optional[s
         return "queued"
     if raw == "RUNNING":
         return "healthy" if status.get("healthy") else "running"
+    if raw == "ORPHAN":
+        return "orphan"
     if raw in ("MISSING", "COMPLETE", "CANCEL", "NO_SESSION", "SESSION_ONLY", "DRY-RUN"):
         return "down"
     if raw in ("ERROR", "AUTH", "UNKNOWN"):
@@ -230,6 +233,11 @@ def compose_target(target: str, status: Optional[dict], health: Optional[dict], 
             out["uptime_s"], out["uptime_source"] = int(status["uptime_s"]), "backend process age"
         if raw == "SESSION_ONLY":
             out["warnings"].append("A Colab GPU session exists but the backend is not running: it still uses compute units. Start (or Stop) it.")
+        if raw == "ORPHAN":
+            out["orphan_endpoint"] = status.get("orphan_endpoint")
+            out["adoptable"] = bool(status.get("adoptable"))
+            out["warnings"].append("A Colab GPU is assigned on the server but this dashboard has no session for it: it uses compute "
+                                   "units and cannot be stopped here. Start (or Stop) to adopt it.")
     else:
         out["gpu"] = "T4 x2 (requested)" if raw in ("RUNNING", "QUEUED") else None
         start = status.get("started_at") if raw == "RUNNING" else None

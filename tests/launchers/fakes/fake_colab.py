@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Fake `colab` CLI. State in $FAKE_DIR: sessions.txt (lines as the real CLI prints), calls.log."""
+"""Fake `colab` CLI. State in $FAKE_DIR: sessions.txt (lines as the real CLI prints), calls.log.
+
+Adoption is not faked here: `Colab.adopt` runs vs_colab_adopt.ADOPT_SRC with the interpreter that owns
+the `colab` script, so the tests point PYTHONPATH at fakes/stub_colab_cli (a stub `colab_cli`) instead.
+"""
 import json, os, sys
 d = os.environ["FAKE_DIR"]
 args = sys.argv[1:]

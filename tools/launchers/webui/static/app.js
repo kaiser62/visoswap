@@ -3,7 +3,7 @@
    Secrets typed here are posted once and cleared; nothing but the access token (and the theme) is kept in localStorage. */
 const NAMES = {kaggle: "Kaggle", colab: "Colab"};
 const SUBS = {kaggle: "T4 x2 notebook kernel", colab: "L4 / T4 session"};
-const STATE_LABEL = {down: "Down", starting: "Starting", queued: "Queued", running: "Running", healthy: "Healthy", stopping: "Stopping", error: "Error", unknown: "Checking"};
+const STATE_LABEL = {down: "Down", orphan: "Untracked GPU", starting: "Starting", queued: "Queued", running: "Running", healthy: "Healthy", stopping: "Stopping", error: "Error", unknown: "Checking"};
 const $ = (id) => document.getElementById(id);
 let token = null;
 try { token = localStorage.getItem("vs_token"); } catch (e) { /* storage may be blocked */ }

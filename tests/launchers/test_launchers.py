@@ -4,7 +4,7 @@ import pytest
 
 L = Path(__file__).resolve().parents[2] / "tools" / "launchers"
 sys.path.insert(0, str(L))
-import vs_common as C, vs_cf, vs_remote, kaggle_launch as K, colab_launch as CL  # noqa: E402
+import vs_common as C, vs_cf, vs_colab_adopt as ADP, vs_remote, kaggle_launch as K, colab_launch as CL  # noqa: E402
 
 FAKES = Path(__file__).parent / "fakes"
 TOKEN = "eyJhIjoiZmFrZWFjY291bnQiLCJ0IjoiZmFrZXR1bm5lbCIsInMiOiJzZWNyZXQifQ"
@@ -154,6 +154,89 @@ def test_cf_shortcircuit_and_quick_fallback(tmp_path, monkeypatch):
         vs_cf.ensure_tunnel("kaggle", {}, rep, C.Runner(rep), mode="named", home=tmp_path)
 
 
+# ---------- colab adoption (vs_colab_adopt)
+STUB = FAKES / "stub_colab_cli"
+
+
+def test_adopt_interpreter_from_console_script_shebang(tmp_path):
+    py = tmp_path / "py"
+    py.write_text("")
+    exe = tmp_path / "colab"
+    exe.write_text(f"#!{py}\nprint(1)\n")
+    assert ADP.interpreter_for(str(exe)) == str(py)
+    env_style = tmp_path / "colab2"
+    env_style.write_text(f"#!/usr/bin/env {sys.executable}\n")
+    assert ADP.interpreter_for(str(env_style)) == sys.executable
+    assert ADP.interpreter_for(str(tmp_path / "missing")) is None      # absent binary
+    plain = tmp_path / "notascript"
+    plain.write_text("binary-ish\n")
+    assert ADP.interpreter_for(str(plain)) is None                     # no shebang
+    # unknown -> this process, which is right when colab_cli sits beside the launcher (Docker image)
+    assert ADP.python_for(str(tmp_path / "missing")) == sys.executable
+
+
+def test_adopt_parse_result_never_leaks_and_never_raises():
+    ok = ADP.parse_result('noise\nVS_ADOPT {"name": "l4", "endpoint": "e1", "url": "https://r/"}\n')
+    assert ok == {"ok": True, "name": "l4", "endpoint": "e1", "url": "https://r/"}
+    assert ADP.parse_result("VS_ADOPT_ERROR cannot list assignments: 503")["ok"] is False
+    assert "503" in ADP.parse_result("VS_ADOPT_ERROR cannot list assignments: 503")["error"]
+    assert ADP.parse_result("")["ok"] is False
+    assert ADP.parse_result("VS_ADOPT not-json\ntail")["ok"] is False  # malformed -> error, not a crash
+
+
+def _adopt_env(tmp_path, monkeypatch, **env):
+    """Point the adoption child at the stub colab_cli and give it one server-side assignment."""
+    monkeypatch.setenv("FAKE_DIR", str(tmp_path))
+    monkeypatch.setenv("PYTHONPATH", str(STUB))
+    (tmp_path / "assignments.json").write_text(json.dumps([{"endpoint": "gpu-l4-s-orphan1", "accelerator": "L4"}]))
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
+    rep = C.Reporter()
+    run = C.Runner(rep)
+    clk = Clock()
+    return CL.Colab({"COLAB_BIN": str(FAKES / "fake_colab.py")}, rep, run, sleep=clk.sleep, clock=clk,
+                    health=lambda u: False), clk, tmp_path
+
+
+def test_adopt_writes_the_cli_store(tmp_path, monkeypatch):
+    co, _, d = _adopt_env(tmp_path, monkeypatch)
+    got = co.adopt("gpu-l4-s-orphan1", "l4")
+    assert got["ok"] and got["name"] == "l4" and got["accelerator"] == "L4"
+    written = json.loads((d / "adopt_store.json").read_text())["l4"]
+    assert written["endpoint"] == "gpu-l4-s-orphan1" and written["variant"] == "GPU"
+    assert written["machine_shape"] == "STANDARD" and written["token"]            # token stored, never printed
+
+
+def test_adopt_dry_run_allocates_nothing(tmp_path, monkeypatch):
+    co, _, d = _adopt_env(tmp_path, monkeypatch)
+    co.run.dry_run = True
+    got = co.adopt("gpu-l4-s-orphan1", "l4")
+    assert got["ok"] and got["summary"] == "dry run"
+    assert not (d / "adopt_store.json").exists()
+
+
+def test_adopt_failure_is_a_launch_error_with_a_fix(tmp_path, monkeypatch):
+    co, _, _ = _adopt_env(tmp_path, monkeypatch, FAKE_LIST_FAIL="503 Service Unavailable")
+    with pytest.raises(C.LaunchError) as e:
+        co.adopt("gpu-l4-s-orphan1", "l4")
+    assert "adopt" in str(e.value) and e.value.next_action
+
+
+def test_ensure_session_adopts_instead_of_requesting_a_gpu(tmp_path, monkeypatch):
+    co, _, d = _adopt_env(tmp_path, monkeypatch)
+    (d / "sessions.txt").write_text(ORPHAN)                    # the orphan row the CLI prints
+    assert co.ensure_session(60) == "l4"
+    assert not any(c.startswith("new") for c in calls(d))       # nothing allocated: no 503 lottery
+    assert json.loads((d / "adopt_store.json").read_text())["l4"]["endpoint"] == "gpu-l4-s-orphan1"
+
+
+def test_settle_adopts_a_session_that_appears_mid_retry(tmp_path, monkeypatch):
+    co, _, d = _adopt_env(tmp_path, monkeypatch)
+    assert not co._settle()                                     # no orphan row yet -> not settled
+    (d / "sessions.txt").write_text(ORPHAN)
+    assert co._settle() and co.session == "l4"                  # adopts it, returns True
+
+
 # ---------- colab
 SESS = "[t4] gpu-t4-s-x | Hardware: T4 | Shape: Standard | Variant: GPU\n"
 
@@ -168,6 +251,26 @@ def test_parse_and_choose():
     assert CL.parse_sessions("[colab] No active sessions found on server.\n") == []
     two = s + [{"name": "b", "id": "i", "hardware": "T4"}]
     assert CL.choose_session(two, "zzz")["action"] == "abort"
+
+
+ORPHAN = "[?] gpu-l4-s-orphan1 | Hardware: L4 | Shape: Standard | Variant: GPU\n"
+
+
+def test_choose_session_orphan_is_adopted_not_reused():
+    s = CL.parse_sessions(ORPHAN)
+    assert s == [{"name": "?", "id": "gpu-l4-s-orphan1", "hardware": "L4"}]
+    # the only row is an orphan: its "name" is the literal '?' and `colab -s ?` cannot address it
+    d = CL.choose_session(s, "l4")
+    assert d["action"] == "adopt" and d["endpoint"] == "gpu-l4-s-orphan1" and d["hardware"] == "L4"
+    # a real session that happens to be alone is still reused by name, not adopted by endpoint
+    assert CL.choose_session(CL.parse_sessions(SESS), "l4")["action"] == "reuse"
+
+
+def test_choose_session_orphan_among_others_aborts():
+    s = CL.parse_sessions(SESS + ORPHAN)
+    d = CL.choose_session(s, "l4")
+    assert d["action"] == "abort" and "unknown to the CLI" in d["why"]
+    assert CL.choose_session(s, "t4")["action"] == "reuse"      # the named one still wins
 
 
 def test_plan_steps():
@@ -263,6 +366,20 @@ def test_cli_colab_dry_run_no_session(tmp_path):
     assert json.loads(r.stdout.strip().splitlines()[-1])["ok"] is True
     assert not any(c.startswith("new") for c in calls(tmp_path))
     assert not (tmp_path / "home" / "colab_url").exists()
+
+
+def test_cli_colab_status_reports_an_untracked_gpu(tmp_path):
+    """--status is read-only: it names the orphan and does not adopt (adoption writes the CLI store)."""
+    (tmp_path / "home").mkdir()
+    (tmp_path / "home" / "colab.env").write_text("VISOSWAP_HOSTNAME=h.example.org\n")
+    (tmp_path / "sessions.txt").write_text(ORPHAN)
+    env = {"COLAB_BIN": str(FAKES / "fake_colab.py")}
+    r = _cli("colab_launch.py", ["--status", "--json"], tmp_path, env)
+    out = json.loads(r.stdout.strip().splitlines()[-1])
+    assert out["state"] == "ORPHAN" and out["orphan_endpoint"] == "gpu-l4-s-orphan1" and out["gpu"] == "L4"
+    assert "compute units" in out["summary"] and out["adoptable"] is True
+    assert not any(c.startswith("new") for c in calls(tmp_path)) and not any(c.startswith("stop") for c in calls(tmp_path))
+    assert not (tmp_path / "adopt_store.json").exists()          # a status never writes the CLI session store
 
 
 def test_cli_kaggle_status_and_dry_run(tmp_path):
@@ -504,6 +621,21 @@ def test_cli_check_is_read_only_and_prints_no_secret(tmp_path):
     assert {x["id"] for x in kr["checks"]} >= {"kaggle.cli", "kaggle.auth", "cloudflare"}
     assert {x["id"] for x in cr["checks"]} >= {"colab.cli", "colab.login", "colab.units", "colab.session", "cloudflare"}
     assert _snapshot(home) == before                       # byte-identical, no lock file, no url files
+    for line in calls(tmp_path):
+        assert any(line.startswith(p) for p in RO_SUBCMDS), line
+
+
+def test_colab_check_reports_an_orphan_without_adopting_it(tmp_path):
+    home = tmp_path / "home"; home.mkdir()
+    (home / "colab.env").write_text(f"CF_TUNNEL_TOKEN={FAKE_TOKEN2}\nVISOSWAP_HOSTNAME=c.example.org\n")
+    (tmp_path / "sessions.txt").write_text(ORPHAN)
+    before = _snapshot(home)
+    env = {"PATH": str(FAKES) + os.pathsep + os.environ["PATH"], "FAKE_SECURITY_RC": "0", "COLAB_BIN": str(FAKES / "fake_colab.py")}
+    r = _cli("colab_launch.py", ["--check", "--json"], tmp_path, env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    sess = next(x for x in json.loads(r.stdout.splitlines()[-1])["checks"] if x["id"] == "colab.session")
+    assert sess["state"] == "warn" and "adopts it" in sess["detail"]
+    assert _snapshot(home) == before and not (tmp_path / "adopt_store.json").exists()
     for line in calls(tmp_path):
         assert any(line.startswith(p) for p in RO_SUBCMDS), line
 
