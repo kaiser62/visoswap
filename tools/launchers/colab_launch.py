@@ -62,6 +62,10 @@ def parse_sessions(out: str) -> List[Dict[str, str]]:
     return res
 
 
+PRECONDITION = re.compile(r"precondition failed|Allocation refused", re.I)
+PRECONDITION_GRACE = 2       # re-lists to absorb a listing that lags a runtime created seconds ago
+
+
 def retry_delay(attempt: int) -> int:
     """Seconds to wait before attempt N+1, measured from the END of attempt N.
 
@@ -257,6 +261,21 @@ class Colab:
             r = self.c("new", "-s", self.session, "--gpu", self.gpu, mutating=True, timeout=300)
             took = int(self.clock() - t1)
             why = re.search(r"Service Unavailable|Backend rejected[^\n]*|quota[^.\n]*|[A-Za-z]*Error[^|\n]*", r.out)
+            if PRECONDITION.search(r.out) and not self._settle():
+                # HTTP 412: the account already holds the assignment it is entitled to. Waiting does not
+                # help the way it does for a 503 -- something IS assigned, it is just not in this machine's
+                # session store -- so give the assignment listing a moment to catch up (a runtime created
+                # seconds ago may not be listed yet), then say where it is instead of retrying blindly.
+                if n <= PRECONDITION_GRACE + 1:
+                    self.rep.log(f"attempt {n}: the account already holds an assignment but this machine cannot see it; "
+                                 f"re-checking in {RETRY_INTERVAL_S}s for a listing that has not caught up")
+                    self.sleep(RETRY_INTERVAL_S)
+                    n += 1
+                    continue
+                raise LaunchError(f"Colab refused a new {self.gpu}: the account already holds its assignment "
+                                  f"(precondition failed), but this machine has no session for it",
+                                  "run --status to see the untracked runtime, launch again in a minute to adopt it, "
+                                  "or stop it from the machine that started it")
             if re.search(r"rejected accelerator|quota or entitlement", r.out, re.I) and not self._settle():
                 # a permanent refusal for this account/GPU, not a capacity blip: retrying for 30 minutes cannot help
                 raise LaunchError(f"Colab refused a {self.gpu} for this account: " + (why.group(0)[:160] if why else "quota or entitlement"),

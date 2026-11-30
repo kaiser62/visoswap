@@ -323,6 +323,38 @@ def test_retry_delay_keeps_the_first_attempts_short_then_backs_off():
     assert all(CL.retry_delay(n) <= CL.retry_delay(n + 1) for n in range(1, 20))
 
 
+def test_precondition_failure_does_not_retry_for_the_whole_timeout(tmp_path, monkeypatch):
+    """412 means an assignment already exists for the account; waiting 30 min cannot free it."""
+    co, clk, d = _colab(tmp_path, monkeypatch, FAKE_NEW_PRECONDITION="1")
+    with pytest.raises(C.LaunchError, match="already holds its assignment"):
+        co.ensure_session(1800)
+    tries = sum(1 for c in calls(d) if c.startswith("new"))
+    assert 1 <= tries <= CL.PRECONDITION_GRACE + 2          # a short grace, not a long loop
+    assert clk.t < 120                                     # nowhere near --max-wait
+
+
+def test_precondition_clears_when_the_runtime_appears(tmp_path, monkeypatch):
+    """The usual cause is a listing that lags: once the row shows up it is adopted, not retried forever."""
+    monkeypatch.setenv("FAKE_DIR", str(tmp_path))
+    monkeypatch.setenv("PYTHONPATH", str(STUB))
+    monkeypatch.setenv("FAKE_NEW_PRECONDITION", "1")
+    (tmp_path / "assignments.json").write_text(json.dumps([{"endpoint": "gpu-l4-s-orphan1", "accelerator": "L4"}]))
+    rep, clk = C.Reporter(), Clock()
+    co = CL.Colab({"COLAB_BIN": str(FAKES / "fake_colab.py")}, rep, C.Runner(rep), sleep=clk.sleep, clock=clk, health=lambda u: False)
+    real = co.sessions
+    seen = {"n": 0}
+
+    def sessions():
+        seen["n"] += 1
+        if seen["n"] >= 3:                       # the second listing: the assignment has caught up
+            (tmp_path / "sessions.txt").write_text(ORPHAN)
+        return real()
+
+    co.sessions = sessions
+    assert co.ensure_session(1800) == "l4"
+    assert json.loads((tmp_path / "adopt_store.json").read_text())["l4"]["endpoint"] == "gpu-l4-s-orphan1"
+
+
 def test_retry_loop_reports_progress_not_the_same_line(tmp_path, monkeypatch):
     """The log must show attempt count, elapsed wait and the next delay, so 'still trying' is distinguishable."""
     co, clk, d = _colab(tmp_path, monkeypatch, FAKE_NEW_FAIL="1")

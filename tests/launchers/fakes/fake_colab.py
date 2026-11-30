@@ -15,6 +15,10 @@ if cmd == "sessions":
     else: print("[colab] No active sessions found on server.")   # what the real CLI prints
 elif cmd == "new":
     if os.environ.get("FAKE_NEW_FAIL"): print("Error: Service Unavailable"); sys.exit(1)
+    if os.environ.get("FAKE_NEW_PRECONDITION"):
+        print("[colab] Allocation refused (precondition failed). This can mean too many active sessions, or a "
+              "temporary usage or capacity limit for the requested runtime. Run `colab stop` to free up a "
+              "session, wait and retry, or try a different accelerator.", file=sys.stderr); sys.exit(1)
     if os.environ.get("FAKE_NEW_REJECT"):
         print("Error: Backend rejected accelerator L4: quota or entitlement. Try a different one (e.g. --gpu T4)."); sys.exit(1)
     gpu = args[args.index("--gpu") + 1] if "--gpu" in args else "T4"

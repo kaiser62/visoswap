@@ -151,6 +151,7 @@ a GPU with retries every 30 s up to `--max-wait` (re-checking `colab sessions` a
 | Colab: no GPU after N minutes (`Service Unavailable`) | capacity is scarce; retry later, raise `--max-wait`, or switch `--gpu T4`/`L4`. `Backend rejected accelerator ... quota or entitlement` fails at once (not retried): use `--gpu T4`. Retries start 5 s apart (the refusal itself already takes ~31 s) and slow to 20 s only after 9 attempts, so a short capacity window is not stepped over |
 | Colab: `Session '?' not found` | an orphan runtime (assigned on the server, unknown to the CLI). Launch once to adopt it, or `--down` to release it; `--status` shows it as `ORPHAN` |
 | Colab: `state: ORPHAN` in `--status` | a GPU is burning units with no local session: Start or Stop from the dashboard (or just launch) adopts it first; nothing is allocated |
+| Colab: `Allocation refused (precondition failed)` | HTTP 412: the account already holds the assignment this plan allows, but this machine has no session for it (other machine, web UI, or a listing that lags a few seconds). The launcher re-lists briefly, then stops instead of retrying for 30 min: `--status` shows the endpoint, and launching again adopts it |
 | Colab `no session has a GPU` | it was created as CPU: `--down` then launch |
 | Colab "N sessions exist and none is named" | set `COLAB_SESSION` in `colab.env`; no second session is ever created |
 | Colab remote step failed | steps are idempotent: re-run; `--logs both` for uvicorn/tunnel logs |
