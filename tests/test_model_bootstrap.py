@@ -67,6 +67,20 @@ def _names(result) -> set[str]:
     return {e.name for e in result}
 
 
+@pytest.fixture(autouse=True)
+def _no_ambient_env(monkeypatch):
+    """Keep the ambient models environment out of these tests.
+
+    ``subset="auto"`` reads ``MODELS_SUBSET`` and treats an unset value as *all*
+    models, and ``VISOSWAP_EXTRA_MODELS`` adds entries to the default subset. A
+    developer with either variable exported would otherwise see nine unrelated
+    tests fail against the 12 GB catalog. Tests that care about these variables
+    set them explicitly (``monkeypatch.setenv``), which overrides this fixture.
+    """
+    monkeypatch.delenv("MODELS_SUBSET", raising=False)
+    monkeypatch.delenv(manifest.EXTRA_MODELS_ENV, raising=False)
+
+
 # ---------------------------------------------------------------------------
 # verification
 # ---------------------------------------------------------------------------
