@@ -108,6 +108,8 @@ export interface FrameEntry {
   attempts: number
   error: string | null
   url: string | null
+  /** No swap was applied. Absent on older backends. */
+  passthrough?: boolean
 }
 
 /** The frames-index response body. */
@@ -235,7 +237,7 @@ export type SocketEvent =
       cancelled: number
     }
   | { type: 'generation_started'; timestamp: number }
-  | { type: 'generation_completed'; timestamp: number; path: string; duration: number }
+  | { type: 'generation_completed'; timestamp: number; path: string; duration: number; passthrough?: boolean }
   | { type: 'generation_failed'; timestamp: number; error: string }
 
 // ---------------------------------------------------------------------------

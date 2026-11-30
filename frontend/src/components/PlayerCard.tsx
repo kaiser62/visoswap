@@ -20,7 +20,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { reportPlayback } from '../lib/api'
-import { frameAtOrBefore } from '../lib/frameindex'
+import { frameAtOrBefore, shownUrl } from '../lib/frameindex'
 import { createPrefetcher } from '../lib/prefetch'
 import { useMedia } from '../state/MediaContext'
 import { ModeSelector } from './ModeSelector'
@@ -82,7 +82,7 @@ export function PlayerCard() {
     }
     const t = videoRef.current?.currentTime ?? 0
     const entry = frameAtOrBefore(index, t)
-    setOverlayUrl((prev) => (prev === (entry?.url ?? null) ? prev : entry?.url ?? null))
+    setOverlayUrl(shownUrl(entry))
   }, [index])
 
   // The overlay element itself, written to directly on the frame callback, and
@@ -136,7 +136,7 @@ export function PlayerCard() {
    * a rendered preview is up, which is why the direct write stands down then.
    */
   const swapOverlay = useCallback((t: number) => {
-    const next = frameAtOrBefore(indexRef.current, t)?.url ?? null
+    const next = shownUrl(frameAtOrBefore(indexRef.current, t))
     const img = overlayImgRef.current
     if (next !== null && img !== null && previewUrlRef.current === null) {
       if (img.getAttribute('src') !== next) img.setAttribute('src', next)
@@ -191,7 +191,7 @@ export function PlayerCard() {
       const t = video.currentTime
       reportPlayhead(t)
       const entry = frameAtOrBefore(indexRef.current, t)
-      setOverlayUrl((prev) => (prev === (entry?.url ?? null) ? prev : entry?.url ?? null))
+      setOverlayUrl(shownUrl(entry))
       // The coverage figure is measured from this lookup, using the result
       // already in hand: no second lookup, nothing awaited, nothing that can
       // make playback wait on generation.
@@ -208,7 +208,7 @@ export function PlayerCard() {
       reportPlayhead(t)
       report(t, true)
       const entry = frameAtOrBefore(indexRef.current, t)
-      setOverlayUrl((prev) => (prev === (entry?.url ?? null) ? prev : entry?.url ?? null))
+      setOverlayUrl(shownUrl(entry))
     }
     const onPlay = () => {
       setVideoPaused(false)

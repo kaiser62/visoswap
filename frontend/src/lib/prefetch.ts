@@ -50,7 +50,7 @@ export function createPrefetcher(): Prefetcher {
       // The queue is re-planned each call: the playhead may have jumped.
       queue.length = 0
       for (const entry of entriesAfter(index, t, count)) {
-        if (seen.has(entry.url)) continue
+        if (entry.passthrough || seen.has(entry.url)) continue
         seen.add(entry.url)
         queue.push(entry.url)
       }

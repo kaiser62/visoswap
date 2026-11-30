@@ -177,6 +177,7 @@ async def list_frames(
                 "priority": row["priority"],
                 "duration": row["generation_duration"],
                 "attempts": row["attempts"],
+                "passthrough": bool(row["passthrough"]),
                 "error": row["error"],
                 "url": (
                     cache.frame_url(
@@ -363,4 +364,5 @@ async def frame_at(
         "timestamp": target,
         "available": True,
         "url": cache.frame_url(project["id"], target, row["updated_at"]),
+        "passthrough": bool(row["passthrough"]),
     }

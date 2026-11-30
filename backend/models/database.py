@@ -75,6 +75,8 @@ CREATE TABLE IF NOT EXISTS frames (
     status               TEXT NOT NULL,
     priority             INTEGER NOT NULL DEFAULT 2,
     generation_duration  REAL,
+    -- 1: no swap was applied, so the source picture is the one to show.
+    passthrough          INTEGER NOT NULL DEFAULT 0,
     attempts             INTEGER NOT NULL DEFAULT 0,
     error                TEXT,
     next_retry_at        REAL,
@@ -139,6 +141,11 @@ class Database:
                 await self.conn.execute(
                     f"ALTER TABLE projects ADD COLUMN {column} {ddl}"
                 )
+        cur = await self.conn.execute("PRAGMA table_info(frames)")
+        if "passthrough" not in {row["name"] for row in await cur.fetchall()}:
+            await self.conn.execute(
+                "ALTER TABLE frames ADD COLUMN passthrough INTEGER NOT NULL DEFAULT 0"
+            )
         await self.conn.commit()
 
     async def _migrate_project_names(self) -> None:
@@ -402,7 +409,7 @@ class Database:
     ) -> dict[str, Any] | None:
         allowed = {
             "source_frame_path", "generated_frame_path",
-            "generation_duration", "error", "priority", "next_retry_at",
+            "generation_duration", "error", "priority", "next_retry_at", "passthrough",
         }
         updates = {k: v for k, v in fields.items() if k in allowed}
         updates["status"] = status

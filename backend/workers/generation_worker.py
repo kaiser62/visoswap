@@ -130,6 +130,8 @@ async def _process_frame(
             result = await generator.generate(source_path.read_bytes(), name)
 
         dest = cache.frame_path(project_id, ts, generated=True, fmt=fmt)
+        # Before the frame appears: the recorder looks for both on disk.
+        cache.mark_passthrough(project_id, ts, result.passthrough)
         _atomic_write(dest, result.data)
 
         duration = time.monotonic() - started
@@ -142,6 +144,7 @@ async def _process_frame(
             # was ever written to disk, so there is nothing to point at.
             source_frame_path=cache.to_relative(source_path) if source_path else None,
             generation_duration=duration,
+            passthrough=int(result.passthrough),
             error=None,
         )
         # Feeds the stream-mode grid: it is planned from what the backend has
@@ -163,6 +166,7 @@ async def _process_frame(
                     project_id, ts, (row or {}).get("updated_at")
                 ),
                 "duration": round(duration, 3),
+                "passthrough": result.passthrough,
             },
         )
     except asyncio.CancelledError:

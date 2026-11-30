@@ -155,14 +155,15 @@ class EngineFrameGenerator(FrameGenerator):
 
         target_width = _processing_width(self._project)
 
-        def _swap() -> bytes:
-            frame = self._get_engine().swap(
+        def _swap() -> tuple[bytes, bool]:
+            engine = self._get_engine()
+            frame = engine.swap(
                 frame_number, str(source), target_width=target_width
             )
             ok, encoded = cv2.imencode(Path(filename).suffix or ".jpeg", frame)
             if not ok:
                 raise RuntimeError(f"could not encode {filename}")
-            return encoded.tobytes()
+            return encoded.tobytes(), bool(getattr(engine, "last_passthrough", False))
 
         # The swap is a synchronous CUDA call and the encode is a synchronous
         # CPU one. Awaited directly on the loop they starved everything else
@@ -171,8 +172,10 @@ class EngineFrameGenerator(FrameGenerator):
         # run against 6ms idle, which is long enough for a client timeout to
         # turn an ordinary poll into a 500. Each worker owns its own generator
         # and its own engine, so only one thread is ever inside a given one.
-        data = await asyncio.to_thread(_swap)
-        return GenerationResult(data, None, time.monotonic() - started, filename)
+        data, passthrough = await asyncio.to_thread(_swap)
+        return GenerationResult(
+            data, None, time.monotonic() - started, filename, passthrough=passthrough
+        )
 
     async def unbind(self) -> None:
         self._project = None

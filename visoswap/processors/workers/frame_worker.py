@@ -295,6 +295,7 @@ class FrameWorker(threading.Thread):
 
         prof.mark('recognize')
         compare_mode = self.is_compare_mode()
+        face_changed = False
         if det_faces_data:
             # Loop through target faces to see if they match our found face embeddings
             for i, fface in enumerate(det_faces_data):
@@ -323,8 +324,14 @@ class FrameWorker(threading.Thread):
                                         # cv2.imwrite('temp_swap_face.png', swapped_face.permute(1,2,0).cpu().numpy())
                                 if self.context.edit_faces_enabled:
                                     img = self.swap_edit_face_core(img, fface['kps_all'], parameters, control)
+                                face_changed = True
 
         prof.mark('swap')
+        # True when nothing was done to the picture: no face to swap, and no
+        # setting that draws on or filters the whole frame.
+        self.passthrough = not (face_changed or compare_mode or any(control.get(name) for name in (
+            'ManualRotationEnableToggle', 'ShowAllDetectedFacesBBoxToggle',
+            'ShowLandmarksEnableToggle', 'FrameEnhancerEnableToggle')))
         if control['ManualRotationEnableToggle']:
             img = v2.functional.rotate(img, angle=-control['ManualRotationAngleSlider'], interpolation=v2.InterpolationMode.BILINEAR, expand=True)
 

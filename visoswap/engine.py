@@ -466,6 +466,8 @@ class Engine:
         worker.parameters = self.context.parameters.copy()
         worker.target_faces = self.context.target_faces
         swapped = worker.process_frame()
+        #: Whether the last ``swap`` left the picture as it was (nothing to swap).
+        self.last_passthrough = bool(getattr(worker, "passthrough", False))
         if swapped.shape[1] != native_width or swapped.shape[0] != native_height:
             swapped = cv2.resize(
                 swapped,

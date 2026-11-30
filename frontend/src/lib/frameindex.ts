@@ -14,6 +14,8 @@ import type { FrameEntry, FramesIndexResponse } from '../types'
 export interface FrameIndexEntry {
   timestamp: number
   url: string
+  /** No swap was applied: the source video is shown, not the generated image. */
+  passthrough?: boolean
 }
 
 export type FrameIndex = FrameIndexEntry[]
@@ -23,7 +25,9 @@ export function buildIndex(response: FramesIndexResponse): FrameIndex {
   const entries: FrameIndexEntry[] = []
   for (const frame of response.frames as FrameEntry[]) {
     if (frame.status === 'completed' && typeof frame.url === 'string') {
-      entries.push({ timestamp: frame.timestamp, url: frame.url })
+      const entry: FrameIndexEntry = { timestamp: frame.timestamp, url: frame.url }
+      if (frame.passthrough) entry.passthrough = true
+      entries.push(entry)
     }
   }
   entries.sort((a, b) => a.timestamp - b.timestamp)
@@ -48,6 +52,11 @@ export function frameAtOrBefore(index: FrameIndex, t: number): FrameIndexEntry |
     }
   }
   return best === -1 ? null : index[best]
+}
+
+/** What the overlay shows for the entry covering a time: null means the video. */
+export function shownUrl(entry: FrameIndexEntry | null): string | null {
+  return entry === null || entry.passthrough ? null : entry.url
 }
 
 /**

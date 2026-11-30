@@ -655,7 +655,7 @@ class Recorder:
     async def _compose(self, t: float, source_frame: bytes) -> bytes:
         """Generated frame covering `t` if there is one, else the source frame."""
         path = self._generated_for(t)
-        if path is None:
+        if path is None or cache.is_passthrough(self.project_id, path.stem):
             return source_frame
 
         key = path.name

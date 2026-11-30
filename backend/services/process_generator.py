@@ -63,7 +63,7 @@ def _child_main(conn: Any, provider: str) -> None:
                     conn.send(("ok", gen._media))
                 elif cmd == "gen":
                     result = loop.run_until_complete(gen.generate_at(msg[1], msg[2]))
-                    conn.send(("ok", (result.data, result.duration)))
+                    conn.send(("ok", (result.data, result.duration, result.passthrough)))
                 elif cmd == "unbind":
                     loop.run_until_complete(gen.unbind())
                     conn.send(("ok", None))
@@ -182,8 +182,10 @@ class ProcessEngineGenerator(EngineFrameGenerator):
         if not self._project:
             raise RuntimeError("generator is not bound")
         started = time.monotonic()
-        data, _ = await asyncio.to_thread(self._rpc, "gen", timestamp, filename)
-        return GenerationResult(data, None, time.monotonic() - started, filename)
+        data, _, passthrough = await asyncio.to_thread(self._rpc, "gen", timestamp, filename)
+        return GenerationResult(
+            data, None, time.monotonic() - started, filename, passthrough=passthrough
+        )
 
     async def unbind(self) -> None:
         self._project = None

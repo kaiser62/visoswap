@@ -15,6 +15,8 @@ class GenerationResult:
     prompt_id: str | None
     duration: float
     source_filename: str | None = None
+    #: No swap was applied: players and the composer show the source video here.
+    passthrough: bool = False
 
 
 class FrameGenerator(abc.ABC):

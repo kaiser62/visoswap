@@ -370,7 +370,11 @@ export function MediaProvider({
         case 'generation_completed':
           dispatch({
             type: 'INDEX_UPSERTED',
-            entry: { timestamp: event.timestamp, url: event.path },
+            entry: {
+              timestamp: event.timestamp,
+              url: event.path,
+              passthrough: event.passthrough === true,
+            },
           })
           dispatch({ type: 'INFLIGHT_SETTLED', timestamp: event.timestamp })
           break

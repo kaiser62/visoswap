@@ -88,6 +88,26 @@ def variant_dir(project_id: str) -> Path:
     return project_dir(project_id) / "variants"
 
 
+def passthrough_dir(project_id: str) -> Path:
+    """One empty file per generated frame that no swap was applied to. The
+    recorder and composer read the disk, not the database, and use the source
+    picture for these. Outside `generated_dir` for the same reason as variants."""
+    return project_dir(project_id) / "passthrough"
+
+
+def mark_passthrough(project_id: str, ts: float, passthrough: bool) -> None:
+    marker = passthrough_dir(project_id) / timestamp_key(ts)
+    if passthrough:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch()
+    else:
+        marker.unlink(missing_ok=True)
+
+
+def is_passthrough(project_id: str, key: str) -> bool:
+    return (passthrough_dir(project_id) / key).is_file()
+
+
 def ensure_project_dirs(project_id: str) -> Path:
     root = project_dir(project_id)
     for sub in ("source", "frames", "generated", "preview", "variants"):
@@ -103,7 +123,10 @@ def clear_frames(project_id: str) -> int:
     wrong image. Only the source video survives.
     """
     removed = 0
-    for base in (frames_dir(project_id), generated_dir(project_id), variant_dir(project_id)):
+    for base in (
+        frames_dir(project_id), generated_dir(project_id), variant_dir(project_id),
+        passthrough_dir(project_id),
+    ):
         if not base.is_dir():
             continue
         for path in base.iterdir():

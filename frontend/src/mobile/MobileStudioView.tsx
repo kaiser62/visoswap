@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { reportPlayback, setSourceUrl, uploadSource, MAX_UPLOAD_BYTES } from '../lib/api'
-import { frameAtOrBefore } from '../lib/frameindex'
+import { frameAtOrBefore, shownUrl } from '../lib/frameindex'
 import { createPrefetcher } from '../lib/prefetch'
 import { useMedia, type MediaMode } from '../state/MediaContext'
 
@@ -145,7 +145,7 @@ export function MobileStudioView({ onGoToFaces, onOpenProjects }: MobileStudioVi
       return
     }
     const entry = frameAtOrBefore(index, currentTime)
-    setOverlayUrl(entry ? entry.url : null)
+    setOverlayUrl(shownUrl(entry))
   }, [index, currentTime])
 
   // Smooth per-frame overlay updates when video is playing
@@ -169,7 +169,7 @@ export function MobileStudioView({ onGoToFaces, onOpenProjects }: MobileStudioVi
       reportPlayhead(t)
       const entry = frameAtOrBefore(indexRef.current, t)
       if (entry) {
-        setOverlayUrl(entry.url)
+        setOverlayUrl(shownUrl(entry))
         prefetchAhead(t)
       }
       const now = Date.now()
@@ -199,7 +199,7 @@ export function MobileStudioView({ onGoToFaces, onOpenProjects }: MobileStudioVi
       reportPlayhead(t)
       prefetchAhead(t)
       const entry = frameAtOrBefore(indexRef.current, t)
-      setOverlayUrl(entry ? entry.url : null)
+      setOverlayUrl(shownUrl(entry))
       recordCoverage(entry !== null)
 
       const now = Date.now()
@@ -218,7 +218,7 @@ export function MobileStudioView({ onGoToFaces, onOpenProjects }: MobileStudioVi
       reportPlayhead(t)
       report(t, true)
       const entry = frameAtOrBefore(indexRef.current, t)
-      setOverlayUrl(entry ? entry.url : null)
+      setOverlayUrl(shownUrl(entry))
     }
 
     const onPlay = () => {
@@ -237,7 +237,7 @@ export function MobileStudioView({ onGoToFaces, onOpenProjects }: MobileStudioVi
         setDuration(video.duration)
       }
       const entry = frameAtOrBefore(indexRef.current, video.currentTime)
-      if (entry) setOverlayUrl(entry.url)
+      if (entry) setOverlayUrl(shownUrl(entry))
     }
 
     video.addEventListener('timeupdate', onTimeUpdate)
@@ -287,7 +287,7 @@ export function MobileStudioView({ onGoToFaces, onOpenProjects }: MobileStudioVi
     reportPlayhead(next)
     report(next, true)
     const entry = frameAtOrBefore(indexRef.current, next)
-    setOverlayUrl(entry ? entry.url : null)
+    setOverlayUrl(shownUrl(entry))
   }
 
   const stepFrames = (frames: number) => {
@@ -305,7 +305,7 @@ export function MobileStudioView({ onGoToFaces, onOpenProjects }: MobileStudioVi
     const targetTime = Number(e.target.value)
     setScrubTime(targetTime)
     const entry = frameAtOrBefore(indexRef.current, targetTime)
-    if (entry) setOverlayUrl(entry.url)
+    if (entry) setOverlayUrl(shownUrl(entry))
   }
 
   const handleScrubberCommit = (targetVal?: number) => {
@@ -320,7 +320,7 @@ export function MobileStudioView({ onGoToFaces, onOpenProjects }: MobileStudioVi
     reportPlayhead(finalTime)
     report(finalTime, true)
     const entry = frameAtOrBefore(indexRef.current, finalTime)
-    setOverlayUrl(entry ? entry.url : null)
+    setOverlayUrl(shownUrl(entry))
   }
 
   // Active overlay url derivation

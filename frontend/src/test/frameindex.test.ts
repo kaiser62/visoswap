@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { buildIndex, entriesAfter, frameAtOrBefore, upsert } from '../lib/frameindex'
+import { buildIndex, entriesAfter, frameAtOrBefore, shownUrl, upsert } from '../lib/frameindex'
 import type { FrameEntry, FramesIndexResponse } from '../types'
 
 function entry(timestamp: number, url: string | null, status = 'completed'): FrameEntry {
@@ -97,5 +97,17 @@ describe('upsert', () => {
     expect(replaced[1].url).toBe('u2-better')
     // The input array is left untouched (state containers rely on this).
     expect(base.map((e) => e.timestamp)).toEqual([1, 3])
+  })
+})
+
+describe('shownUrl', () => {
+  it('shows the video where no swap was applied', () => {
+    const index = [
+      { timestamp: 0, url: 'a' },
+      { timestamp: 1, url: 'b', passthrough: true },
+    ]
+    expect(shownUrl(frameAtOrBefore(index, 0.5))).toBe('a')
+    expect(shownUrl(frameAtOrBefore(index, 1.5))).toBeNull()
+    expect(shownUrl(null)).toBeNull()
   })
 })
