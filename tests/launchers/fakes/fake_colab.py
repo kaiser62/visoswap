@@ -36,6 +36,8 @@ elif cmd == "new":
 elif cmd == "exec":
     script = open(args[args.index("-f") + 1]).read()
     # FAKE_EXEC_DROP=<n>: the first n execs die with what a real dropped channel prints, then behave.
+    if os.environ.get("FAKE_EXEC_HANG"):          # never answers: exercises the wall-clock cap
+        import time as _t; _t.sleep(600)
     _drops = int(os.environ.get("FAKE_EXEC_DROP", "0") or 0)
     if _drops:
         _n = int(open(os.path.join(d, "exec_drops")).read()) if os.path.exists(os.path.join(d, "exec_drops")) else 0

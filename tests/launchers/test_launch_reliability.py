@@ -228,6 +228,31 @@ def test_a_real_step_failure_is_not_retried_as_a_drop(tmp_path, monkeypatch):
     assert len(got) == 1, got          # a VS_FAIL is final: no retry
 
 
+def test_a_hung_exec_is_capped_so_it_becomes_a_retry(tmp_path, monkeypatch):
+    """A wedged exec returns nothing at all; the wall cap must cut it so the step can retry.
+
+    Live: the repo step sat in futex_wait for 10+ minutes after its git fetch went silent, and because the
+    call never returned the retry loop above could never fire. Asserted on the timeout handed to the
+    subprocess, so the test does not have to wait for it.
+    """
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions="[l4] gpu-l4-fake | Hardware: L4 | Shape: Standard | Variant: GPU\n")
+    monkeypatch.setattr(CL, "EXEC_WALL_S", 3)
+    seen = []
+
+    def hang(*args, **kw):
+        seen.append(kw.get("timeout"))
+        return C.Result(124, "[timed out]")          # exactly what Runner.run gives back
+
+    co.c = hang
+    co.sleep = clk.sleep
+    with pytest.raises(CL.LaunchError):
+        co.step("repo", "VS_OK repo", 900)
+    assert seen, "no exec ran"
+    # 900 is the step's budget; the wall cap must cut far below it, plus the 60s slack
+    assert all(t is not None and t <= 63 for t in seen), seen
+    assert len(seen) >= 2, "a capped exec is a drop: it must be retried, not failed outright"
+
+
 def test_a_503_says_capacity_and_a_412_says_refused(tmp_path, monkeypatch, capsys):
     """Both print the CLI's same generic line; the launcher must not report capacity as a refusal."""
     co, clk, d = _colab(tmp_path, monkeypatch, sessions="")

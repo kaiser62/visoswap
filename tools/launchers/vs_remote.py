@@ -142,11 +142,17 @@ if not os.path.isdir(REPO + "/.git"):
     sh(["git", "-C", REPO, "init", "-q"])
 sh(["git", "-C", REPO, "remote", "remove", "origin"]); sh(["git", "-C", REPO, "remote", "add", "origin", url])
 before = sh(["git", "-C", REPO, "rev-parse", "HEAD"])[1].strip()
-rc, out = sh(["git", "-C", REPO, "fetch", "-q", "--depth", "1", "origin", ref], timeout=600)
+# --progress, and no -q: `colab exec` counts *idle* seconds, so a silent fetch starves the channel and the
+# whole call wedges there instead of failing (seen as 10 min of "still waiting for the VM"). Progress lines
+# keep it alive and say what is happening. --filter drops the model blobs, which `models` fetches separately.
+print("VS_LINE repo: fetching " + ref, flush=True)
+rc, out = sh(["git", "-C", REPO, "fetch", "--progress", "--depth", "1", "--filter=blob:none", "origin", ref], timeout=600)
 if rc: print(out[-500:]); print("VS_FAIL repo fetch " + ref); sys.exit(0)
+print("VS_LINE repo: fetched " + ref, flush=True)
 rc, out = sh(["git", "-C", REPO, "checkout", "-q", "-f", "FETCH_HEAD"])   # untracked/ignored model_assets_owned survives
 if rc: print(out[-500:]); print("VS_FAIL repo checkout"); sys.exit(0)
 after = sh(["git", "-C", REPO, "rev-parse", "HEAD"])[1].strip()
+print("VS_LINE repo: at " + after[:8], flush=True)
 print("VS_CHANGED " + ("1" if before != after else "0"), after[:8])
 print("VS_OK repo")
 '''

@@ -44,6 +44,7 @@ REMOTE_TOKEN = "/content/cf_token"
 # Worst case inside START: cloudflared 3 x 105 s, backend wait 240 s, two tunnel tries of 120 s. Keep this above it.
 START_TIMEOUT_S = 1000
 JOB_POLL_S = 20                # how long one poll waits on the VM for a detached job (deps, models, start)
+EXEC_WALL_S = 240               # hard cap on one blocking exec: a hung call must become a retryable drop, not silence
 JOB_EXEC_S = 45                # a lost `colab exec` costs this plus 60 s, so keep it short
 REMOTE_API_KEY = "/content/api_key"      # VISOSWAP_API_KEY for uvicorn; no file = auth off
 API_KEY_BAD = re.compile(r'[\s;,"\\]')
@@ -53,7 +54,8 @@ API_KEY_BAD = re.compile(r'[\s;,"\\]')
 # Try often instead: the retry itself is the expensive part, the gap need not be.
 RETRY_INTERVAL_S = 5
 RETRY_MAX_INTERVAL_S = 20    # only a long streak slows down, to stop hammering an API that is not yielding
-LOST_CONNECTION = re.compile(r"Connection was lost|ConnectionError|RemoteDisconnected|Kernel is not responding", re.I)
+# "timed out" is our own wall-clock cap firing: the call is transport-broken, not the step's result, so retry.
+LOST_CONNECTION = re.compile(r"Connection was lost|ConnectionError|RemoteDisconnected|Kernel is not responding|\[timed out\]", re.I)
 POLL_DROPS = 5                 # marker-less replies in a row before a polled step gives up (one dropped exec is routine)
 WORK_DROPS = 8                 # deps and models: their calls are short, and one new VM lost two in a row; about 15 min of silence
 DEPS_LIMIT_S = 40 * 60
@@ -390,7 +392,13 @@ class Colab:
         try:
             f.write_text(vs_remote.render(script, **base))
             os.chmod(f, 0o600)
-            r = self.c(*exec_cmd("", self.session, f, timeout)[1:], mutating=name not in ("probe", "logs"), timeout=timeout + 60)
+            # `--timeout` is an *idle* timeout, so a step that blocks without printing (a git fetch, a wedged
+            # kernel channel) outlives every deadline inside it and the whole launch sits there: observed as
+            # 10+ minutes of "still waiting for the VM", with the retry loop above unable to fire because the
+            # call never returned. Cap the wall clock well below the step's own budget so a hang becomes a
+            # dropped call -- which the caller already knows how to retry -- instead of silence.
+            wall = min(timeout, EXEC_WALL_S) + 60
+            r = self.c(*exec_cmd("", self.session, f, timeout)[1:], mutating=name not in ("probe", "logs"), timeout=wall)
         finally:
             shutil.rmtree(d, ignore_errors=True)
         if r.skipped:
