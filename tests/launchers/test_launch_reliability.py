@@ -166,9 +166,9 @@ ORPHAN_TWO = ORPHAN + "[?] gpu-t4-other | Hardware: T4 | Shape: Standard | Varia
     ([], "t4", "create"),
     ([{"name": "t4", "id": "e1", "hardware": "T4"}], "t4", "reuse"),               # the wanted name wins
     ([{"name": "t4", "id": "e1", "hardware": "T4"}], "other", "reuse"),            # adopt the only one
-    ([{"name": "?", "id": "e1", "hardware": "L4"}], "t4", "orphan"),               # only session, but a `?`
-    ([{"name": "?", "id": "e1", "hardware": "L4"}], "?", "orphan"),                # `?` is never a session name
-    ([{"name": "?", "id": "e1", "hardware": "L4"}, {"name": "?", "id": "e2", "hardware": "T4"}], "t4", "orphan"),
+    ([{"name": "?", "id": "e1", "hardware": "L4"}], "t4", "adopt"),                # claimable, so claim it
+    ([{"name": "?", "id": "e1", "hardware": "L4"}], "?", "adopt"),                 # `?` is never used as a name
+    ([{"name": "?", "id": "e1", "hardware": "L4"}, {"name": "?", "id": "e2", "hardware": "T4"}], "t4", "adopt"),
     ([{"name": "?", "id": "e1", "hardware": "L4"}, {"name": "t4", "id": "e2", "hardware": "T4"}], "zzz", "abort"),
     ([{"name": "a", "id": "e1", "hardware": "L4"}, {"name": "b", "id": "e2", "hardware": "T4"}], "zzz", "abort"),
 ])
@@ -178,8 +178,25 @@ def test_choose_session_cases(sessions, wanted, action):
 
 def test_choose_session_reports_hardware_and_endpoint():
     d = CL.choose_session(CL.parse_sessions(ORPHAN), "t4")
-    assert d["action"] == "orphan" and d["hardware"] == "L4" and d["endpoint"] == "gpu-l4-other"
-    assert d["session"] is None
+    assert d["action"] == "adopt" and d["hardware"] == "L4" and d["endpoint"] == "gpu-l4-other"
+    assert d["session"] == "t4"        # the wanted name; the `?` row is claimed by endpoint, not by name
+
+
+STUB = FAKES / "stub_colab_cli"
+
+
+def _adoptable(tmp_path, monkeypatch, sessions=ORPHAN, endpoint="gpu-l4-other"):
+    """An orphan row plus the stub colab_cli that adoption writes into (see tests/fakes/stub_colab_cli)."""
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=sessions)
+    monkeypatch.setenv("PYTHONPATH", str(STUB))
+    for k, v in (("VISOSWAP_HOME", tmp_path / "home"),):
+        monkeypatch.setenv(k, str(v))
+    (tmp_path / "assignments.json").write_text(json.dumps([{"endpoint": endpoint, "accelerator": "L4"}]))
+    return co, clk, d
+
+
+def _adopted(d):
+    return (d / "adopt_store.json").exists() and json.loads((d / "adopt_store.json").read_text())
 
 
 def _orphan_calls(d):
@@ -187,51 +204,56 @@ def _orphan_calls(d):
     return [c for c in calls(d) if c.startswith(("exec", "new", "upload", "stop"))]
 
 
-def test_launch_on_an_orphan_refuses_and_touches_nothing(tmp_path, monkeypatch):
-    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ORPHAN)
-    monkeypatch.setenv("VISOSWAP_HOME", str(tmp_path / "home"))
+def test_launch_on_an_orphan_adopts_it_instead_of_refusing(tmp_path, monkeypatch):
+    """The GPU is already billing: claim it. Refusing left the user with an unusable, paid-for session."""
+    co, clk, d = _adoptable(tmp_path, monkeypatch)
     args = CL.build_parser().parse_args(ARGS)
-    with pytest.raises(C.LaunchError) as e:
+    try:
         CL.launch(args, {"VISOSWAP_HOSTNAME": "h.example.org", "CF_TUNNEL_TOKEN": "tok"}, co.rep, co.run, co,
                   home=tmp_path / "home")
-    msg = str(e.value)
-    assert "cannot control it" in msg and "another machine" in msg
-    assert "Manage sessions" in e.value.next_action
-    assert _orphan_calls(d) == []
+    except C.LaunchError:
+        pass          # later stages need a real VM; the adoption has already happened by here
+    assert _adopted(d), "the orphan was not written into the CLI store"
+    assert co.session == "l4"
+    assert not any(c.startswith("new") for c in calls(d))     # claimed, never re-requested
 
 
-def test_restart_on_an_orphan_refuses(tmp_path, monkeypatch):
-    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ORPHAN)
-    with pytest.raises(C.LaunchError, match="cannot control it"):
+def test_restart_on_an_orphan_adopts_first(tmp_path, monkeypatch):
+    co, clk, d = _adoptable(tmp_path, monkeypatch)
+    try:
         CL.restart(CL.build_parser().parse_args([]), {}, co.rep, co.run, co)
-    assert _orphan_calls(d) == []
+    except C.LaunchError:
+        pass
+    assert _adopted(d) and co.session == "l4"
 
 
-def test_logs_on_an_orphan_refuses(tmp_path, monkeypatch):
-    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ORPHAN)
-    with pytest.raises(C.LaunchError, match="cannot control it"):
+def test_logs_on_an_orphan_adopts_first(tmp_path, monkeypatch):
+    co, clk, d = _adoptable(tmp_path, monkeypatch)
+    try:
         CL.logs(CL.build_parser().parse_args([]), co)
-    assert _orphan_calls(d) == []
+    except C.LaunchError:
+        pass
+    assert _adopted(d)
 
 
-def test_ensure_session_refuses_an_orphan_instead_of_assigning(tmp_path, monkeypatch):
-    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ORPHAN)
-    with pytest.raises(C.LaunchError, match="cannot control it"):
-        co.ensure_session(60)
-    assert _orphan_calls(d) == []
+def test_ensure_session_adopts_an_orphan_instead_of_assigning(tmp_path, monkeypatch):
+    co, clk, d = _adoptable(tmp_path, monkeypatch)
+    assert co.ensure_session(60) == "l4"          # the default GPU's name; the `?` row was claimed by endpoint
+    assert _adopted(d)
+    assert not any(c.startswith("new") for c in calls(d))
 
 
-def test_an_orphan_appearing_after_new_is_not_an_assignment(tmp_path, monkeypatch):
-    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ORPHAN)
-    # first listing (before the loop), the loop's own look, then the look after `new`: an orphan appeared.
-    seq = [[], [], [{"name": "?", "id": "e1", "hardware": "L4"}]]
+def test_an_orphan_appearing_after_new_is_adopted_not_requested_again(tmp_path, monkeypatch):
+    co, clk, d = _adoptable(tmp_path, monkeypatch, sessions="")
+    monkeypatch.setenv("FAKE_NEW_AUTOCREATE", "1")     # the `new` below "succeeds", leaving no local record
+    seq = [[], [], [{"name": "?", "id": "gpu-l4-other", "hardware": "L4"}]]
 
     def sessions():
-        return seq.pop(0) if seq else [{"name": "?", "id": "e1", "hardware": "L4"}]
+        return seq.pop(0) if seq else [{"name": "?", "id": "gpu-l4-other", "hardware": "L4"}]
     co.sessions = sessions
-    with pytest.raises(C.LaunchError, match="cannot control it"):
-        co.ensure_session(300)
-    assert sum(1 for c in calls(d) if c.startswith("new")) == 1     # one request, then it stopped
+    assert co.ensure_session(300) == "l4"
+    assert _adopted(d)
+    assert sum(1 for c in calls(d) if c.startswith("new")) == 1     # exactly one request, never a second GPU
 
 
 @pytest.mark.parametrize("healthy,state", [(True, "RUNNING"), (False, "SESSION_ONLY")])
@@ -242,18 +264,30 @@ def test_status_on_an_orphan_uses_the_public_url_only(tmp_path, monkeypatch, hea
                     {"VISOSWAP_HOSTNAME": "h.example.org"}, co.rep, co.run, co)
     assert res["state"] == state and res["healthy"] is healthy
     assert res["orphan"] is True and res["session"] is None
-    assert "another machine" in res["summary"]
+    assert "nothing tracks it" in res["summary"] or "untracked" in res["summary"].lower()
+    assert res["adoptable"] is True
     assert res["url"] == "https://h.example.org"
     assert _orphan_calls(d) == []                                   # no exec
+    assert not (d / "adopt_store.json").exists()                    # and no store write: --status stays read-only
 
 
-def test_down_on_an_orphan_fails_and_says_it_still_bills(tmp_path, monkeypatch):
-    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ORPHAN)
+def test_down_on_an_orphan_adopts_then_stops_it(tmp_path, monkeypatch):
+    """The whole point of adoption: an untracked GPU could never be stopped, so it billed forever."""
+    co, clk, d = _adoptable(tmp_path, monkeypatch)
     res = CL.down(CL.build_parser().parse_args(["--down"] + ARGS), {}, co.rep, co.run, co)
-    assert res["ok"] is False
-    assert "still billing" in res["summary"] and "Manage sessions" in res["next"]
-    assert "not stopped" in res["summary"].lower()          # never reported as stopped
-    assert _orphan_calls(d) == []
+    assert _adopted(d)                                      # claimed first
+    assert any(c.startswith("stop") for c in calls(d))       # and then actually stopped
+    assert res["ok"] is True and res["state"] == "NO_SESSION"
+
+
+def test_down_on_an_orphan_whose_adoption_fails_still_says_it_bills(tmp_path, monkeypatch):
+    """If the claim fails, nothing was stopped: say so, never report success."""
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions=ORPHAN)
+    monkeypatch.setenv("PYTHONPATH", str(STUB))
+    (tmp_path / "assignments.json").write_text("[]")          # the assignment vanished: adoption cannot work
+    with pytest.raises(C.LaunchError, match="could not adopt"):
+        CL.down(CL.build_parser().parse_args(["--down"] + ARGS), {}, co.rep, co.run, co)
+    assert not any(c.startswith("stop") for c in calls(d))   # nothing was stopped, nothing claimed
 
 
 def test_check_warns_about_an_orphan_without_blocking(tmp_path, monkeypatch):
@@ -261,7 +295,9 @@ def test_check_warns_about_an_orphan_without_blocking(tmp_path, monkeypatch):
     res = CL.check(CL.build_parser().parse_args(["--check"]), {}, co.rep, co.run, co)
     warn = [c for c in res["checks"] if c["id"] == "colab.session"]
     assert warn and warn[0]["state"] == "warning" and warn[0]["blocking"] is False
+    assert "nothing tracks it" in warn[0]["detail"].lower()  # not "started on another machine" any more
     assert _orphan_calls(d) == []
+    assert not (d / "adopt_store.json").exists()            # --check must not write the CLI store
 
 
 def test_the_dashboard_card_shows_the_orphan_as_a_warning(tmp_path, monkeypatch):
