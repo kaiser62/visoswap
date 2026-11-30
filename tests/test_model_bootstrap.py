@@ -460,7 +460,7 @@ def test_repair_without_the_variable_does_not_fetch_it(monkeypatch, tmp_path):
     """The same manifest and the same absence, no variable: the file is not required."""
     scratch = tmp_path / "models"
     scratch.mkdir()
-    _install_manifest(monkeypatch, scratch, [("a", b"aaa", True), ("GFPGANv1.4", b"gf", False)])
+    _install_manifest(monkeypatch, scratch, [("a", b"aaa", True), ("FaceLandmark5", b"gf", False)])
     monkeypatch.delenv(manifest.EXTRA_MODELS_ENV, raising=False)
     fetched = []
 
@@ -468,7 +468,7 @@ def test_repair_without_the_variable_does_not_fetch_it(monkeypatch, tmp_path):
         fetched.append(name)
 
     bootstrap.repair(models_dir=scratch, mode=bootstrap.FULL, subset="default", fetcher=recording)
-    assert "GFPGANv1.4" not in fetched
+    assert "FaceLandmark5" not in fetched
 
 
 def test_startup_check_refuses_when_an_extra_is_missing(monkeypatch, tmp_path):

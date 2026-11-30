@@ -74,10 +74,15 @@ def test_blank_env_adds_nothing_and_does_not_raise(monkeypatch):
 
 def test_extras_are_added_to_the_default_set(monkeypatch):
     base = {e.name for e in manifest.default_entries()}
-    monkeypatch.setenv(manifest.EXTRA_MODELS_ENV, GFPGAN)
+    monkeypatch.setenv(manifest.EXTRA_MODELS_ENV, LANDMARK)
     after = {e.name for e in manifest.default_entries()}
-    assert after == base | {GFPGAN}
+    assert after == base | {LANDMARK}
     assert base < after
+
+
+def test_the_restorers_ship_in_the_default_set():
+    # A saved preset can switch a restorer on, and the pipeline has no download fallback.
+    assert {GFPGAN, "RestoreFormerPlusPlus", "CodeFormer"} <= set(manifest.DEFAULT_SWAP_MODELS)
 
 
 def test_unknown_name_raises_naming_it(monkeypatch):
@@ -145,7 +150,7 @@ def test_repair_without_extras_does_not_ask_for_them(monkeypatch, tmp_path):
     environment and treats an unset value as *all* models, so the test would
     assert the opposite of its own name on a machine without the variable.
     """
-    _install(monkeypatch, tmp_path, [(GFPGAN, b"g", False)])
+    _install(monkeypatch, tmp_path, [(LANDMARK, b"g", False)])
     asked = []
 
     def recording(name, path, digest, url):
@@ -153,7 +158,7 @@ def test_repair_without_extras_does_not_ask_for_them(monkeypatch, tmp_path):
         return True
 
     bootstrap.repair(models_dir=tmp_path, mode=bootstrap.FULL, subset="default", fetcher=recording)
-    assert GFPGAN not in asked
+    assert LANDMARK not in asked
 
 
 # ---------------------------------------------------------------------------
