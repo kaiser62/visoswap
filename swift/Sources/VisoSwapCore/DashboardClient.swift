@@ -425,6 +425,13 @@ public final class DashboardClient: @unchecked Sendable, CustomStringConvertible
         try await action(target: target, action: "restart", body: ["options": options.payload(target: target)])
     }
 
+    /// Obtain and provision a GPU without starting the backend (`--setup`). Colab only: capacity is the
+    /// scarce resource, so holding a session before it is needed avoids racing for one at start time.
+    @discardableResult
+    public func provision(target: String) async throws -> String {
+        try await action(target: target, action: "provision", body: ["options": [:]])
+    }
+
     /// Stop always sends `confirm: true`; the UI asks the person first.
     @discardableResult
     public func stop(target: String) async throws -> String {

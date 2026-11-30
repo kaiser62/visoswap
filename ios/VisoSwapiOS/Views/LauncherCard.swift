@@ -115,6 +115,11 @@ struct LauncherCard: View {
                 .disabled(info == nil || working || info?.state == "healthy" || info?.state == "running")
             control("Restart", "arrow.clockwise") { options = .init(target: target, restart: true) }
                 .disabled(working || info == nil)
+            // Colab only: hold a GPU before the backend is needed. Capacity is what fails, not setup.
+            if target == "colab" {
+                control("Hold GPU", "pause.circle") { Task { await model.provision(target) } }
+                    .disabled(info == nil || working || info?.state != "down")
+            }
             control("Stop", "stop.fill", role: .destructive) { confirmStop = target }
                 .disabled(info == nil || working || info?.state == "down")
             control("Logs", "text.alignleft", iconOnly: true) { logTarget = target }

@@ -191,6 +191,10 @@ the launcher recorded), Colab uses the uvicorn process age; unknown values read 
 (stale-while-revalidate, single-flight) so polling never hammers the CLIs; the page refreshes every 15 s, every 2.5 s
 while an action runs.
 
+- **Hold GPU** (Colab only): obtain and provision a session without starting the backend (`--setup`), so a GPU is already
+  in hand when it is needed. Capacity is what fails, not setup: starting later is then a restart of processes in a session
+  that already exists. The card reads `GPU held` while the backend is down, and warns that the held session still spends
+  compute units; Start begins serving, Stop releases the GPU. Disabled unless the card is `Down`.
 - **Start / Restart / Stop**: Stop asks for confirmation. Options (fixed lists only, no free-form flags): Colab GPU L4/T4
   (new session only), concurrency, profiling, access key on/off (uses `~/.visoswap/api_key`), Web UI on/off; Kaggle
   concurrency, profiling, Web UI on/off, max minutes. Choosing "API only" turns the access key on with it, and the

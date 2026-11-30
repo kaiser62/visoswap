@@ -123,6 +123,17 @@ struct DashboardClientTests {
         #expect(o["gpu"] as? String == "L4" && o["concurrency"] as? Int == 4 && o["profile"] as? Bool == false && o["api_key"] as? String == "on")
     }
 
+    @Test func provisionSendsAnEmptyOptionsObject() async throws {
+        // --setup takes no options: a held GPU is whatever colab.env/env says, never a client-chosen flag
+        let (s, c) = make { _ in .json(#"{"job":"hold1"}"#) }
+        let id = try await c.provision(target: "colab")
+        #expect(id == "hold1")
+        let req = try #require(s.requests.first)
+        #expect(req.method == "POST" && req.url.path == "/api/targets/colab/provision")
+        let body = try #require(try JSONSerialization.jsonObject(with: req.body) as? [String: Any])
+        #expect((body["options"] as? [String: Any])?.isEmpty == true)
+    }
+
     @Test func invalidOptionValuesAreDroppedAndKaggleHasNoGPU() async throws {
         let (s, c) = make { _ in .json(#"{"job":"j"}"#) }
         _ = try await c.restart(target: "kaggle", options: .init(gpu: "L4", concurrency: "99", apiKey: "rm -rf"))

@@ -220,7 +220,25 @@ def test_compose_colab_orphan_state_is_visible_and_stoppable():
     assert c["healthy"] is False and c["url"] is None
     # a busy stop still reads as stopping: the pending action wins over the reported state
     assert D.compose_target("colab", orph, None, {}, "stop", 5.0)["state"] == "stopping"
-    assert "orphan" in D.STATES == ("down", "orphan", "starting", "queued", "running", "healthy", "stopping", "error", "unknown")
+    assert "orphan" in D.STATES and set(D.STATES) == set(D.STATE_HELP)   # every state has help text
+
+
+def test_provision_holds_a_gpu_and_maps_to_its_own_state(tmp_path):
+    """--setup obtains a session but starts nothing: that is 'held', not 'down' (the GPU is still billed)."""
+    assert argspec.build_flags("colab", "provision", {}, tmp_path) == ["--setup", "--yes"]
+    assert argspec.build_flags("kaggle", "provision", {}, tmp_path) == ["--setup", "--yes"]
+    assert ("provision", ["--setup", "--yes"]) and "provision" in argspec.JOB_OPS
+    with pytest.raises(ValueError):
+        argspec.build_flags("colab", "provision", {"gpu": "T4"}, tmp_path)      # no options: nothing to choose
+    held = D.compose_target("colab", {"ok": True, "state": "PROVISIONED", "healthy": False, "gpu": "NVIDIA L4"}, None, {}, None, 5.0)
+    assert held["state"] == "held" and held["state_help"] == D.STATE_HELP["held"]
+    assert "uses compute units while it waits" in held["warnings"][0]
+    # still provisioned while the job runs -> "starting" wins over the reported state
+    assert D.compose_target("colab", {"ok": True, "state": "PROVISIONED"}, None, {}, "provision", 5.0)["state"] == "starting"
+    # SESSION_ONLY keeps reading "down": a session left by a crash is not a deliberate hold, and it is
+    # already covered by its own warning. Only --setup claims the held state.
+    assert D.compose_target("colab", {"ok": True, "state": "SESSION_ONLY"}, None, {}, None, 5.0)["state"] == "down"
+    assert "held" in D.STATES
 
 
 def test_quota_view_thresholds():

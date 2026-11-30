@@ -16,9 +16,10 @@ from vs_common import http_get, write_private
 
 KAGGLE_DEFAULT_MAX_MIN = 90        # MAX_RUNTIME_MIN in visoswap_kaggle.ipynb
 HEALTH_KEYS = ("status", "concurrency", "auth", "webui", "default_backend", "version", "ffmpeg", "ytdlp")
-STATES = ("down", "orphan", "starting", "queued", "running", "healthy", "stopping", "error", "unknown")
+STATES = ("down", "held", "orphan", "starting", "queued", "running", "healthy", "stopping", "error", "unknown")
 STATE_HELP = {
-    "down": "not running", "orphan": "a GPU is assigned but nothing tracks it", "starting": "an action is starting it",
+    "down": "not running", "held": "a GPU is held and set up; the backend is not running",
+    "orphan": "a GPU is assigned but nothing tracks it", "starting": "an action is starting it",
     "queued": "waiting for a GPU", "running": "running, backend not answering yet",
     "healthy": "running and answering", "stopping": "being stopped", "error": "needs attention", "unknown": "checking...",
 }
@@ -194,6 +195,10 @@ def normalize_state(target: str, status: Optional[dict], busy_action: Optional[s
         return "healthy" if status.get("healthy") else "running"
     if raw == "ORPHAN":
         return "orphan"
+    # provisioned on purpose by --setup: the GPU is held and set up but the backend is not running, so this is
+    # not "down" -- Start is cheap here, and Stop is what frees the units it is still burning.
+    if raw == "PROVISIONED":
+        return "held"
     if raw in ("MISSING", "COMPLETE", "CANCEL", "NO_SESSION", "SESSION_ONLY", "DRY-RUN"):
         return "down"
     if raw in ("ERROR", "AUTH", "UNKNOWN"):
@@ -233,6 +238,8 @@ def compose_target(target: str, status: Optional[dict], health: Optional[dict], 
             out["uptime_s"], out["uptime_source"] = int(status["uptime_s"]), "backend process age"
         if raw == "SESSION_ONLY":
             out["warnings"].append("A Colab GPU session exists but the backend is not running: it still uses compute units. Start (or Stop) it.")
+        if raw == "PROVISIONED":
+            out["warnings"].append("The GPU is held and set up but the backend is not running: it uses compute units while it waits. Start it now, or Stop to release the GPU.")
         if raw == "ORPHAN":
             out["orphan_endpoint"] = status.get("orphan_endpoint")
             out["adoptable"] = bool(status.get("adoptable"))

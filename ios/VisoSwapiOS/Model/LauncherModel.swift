@@ -247,6 +247,8 @@ final class LauncherModel {
     func start(_ target: String, options: DashboardStartOptions) async { await act(target, action: "start") { try await $0.start(target: target, options: options) } }
     func restart(_ target: String, options: DashboardStartOptions) async { await act(target, action: "restart") { try await $0.restart(target: target, options: options) } }
     func stop(_ target: String) async { await act(target, action: "stop") { try await $0.stop(target: target) } }
+    /// Colab only: get and set up a GPU session now, start the backend later.
+    func provision(_ target: String) async { await act(target, action: "provision") { try await $0.provision(target: target) } }
     func login(_ target: String) async { await act(target, action: "login") { try await $0.login(target: target) } }
 
     private func act(_ target: String, action: String, _ call: (any DashboardAPI) async throws -> String) async {
