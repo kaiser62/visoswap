@@ -143,6 +143,18 @@ struct DashboardClientTests {
         #expect((body["options"] as? [String: Any])?.isEmpty == true)
     }
 
+    @Test func aKeptWebUIIsNeverSentSoAnOlderDashboardStillStarts() async throws {
+        // The dashboard's option allowlist differs by release: a backend without `webui` answers
+        // "unknown option" and refuses the whole launch. "keep" therefore stays off the wire.
+        let (s, c) = make { _ in .json(#"{"job":"j"}"#) }
+        _ = try await c.start(target: "colab", options: .init(gpu: "L4", webui: "keep"))
+        let req = try #require(s.requests.first)
+        let body = try #require(try JSONSerialization.jsonObject(with: req.body) as? [String: Any])
+        let o = try #require(body["options"] as? [String: Any])
+        #expect(o["webui"] == nil)
+        #expect(o["gpu"] as? String == "L4")          // everything else still goes through
+    }
+
     @Test func apiOnlyForcesTheAccessKeyOn() async throws {
         // webui=off with api_key=off is the one pair the dashboard refuses, so the
         // payload never carries it: API only implies the key.

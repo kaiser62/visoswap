@@ -320,7 +320,10 @@ public struct DashboardStartOptions: Sendable, Equatable {
         if let profile { o["profile"] = profile }
         let off = webui == "off"
         if let k = apiKey, ["keep", "on", "off"].contains(k), !off { o["api_key"] = k }
-        if let w = webui, ["keep", "on", "off"].contains(w) { o["webui"] = w }
+        // `webui` is only sent when it asks for something. The dashboard allowlist varies by release --
+        // a backend older than this app answers "unknown option" and refuses the whole launch -- so the
+        // default ("keep") stays off the wire and an unset option can never break a start.
+        if let w = webui, w != "keep", ["on", "off"].contains(w) { o["webui"] = w }
         // The dashboard refuses webui=off with api_key=off, so do not send the pair:
         // API only turns the key on. `keep` is fine, the dashboard forces the key too.
         if off { o["api_key"] = "on" }
