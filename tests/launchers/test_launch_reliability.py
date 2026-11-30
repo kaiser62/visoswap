@@ -195,6 +195,19 @@ def _adoptable(tmp_path, monkeypatch, sessions=ORPHAN, endpoint="gpu-l4-other"):
     return co, clk, d
 
 
+def test_a_503_says_capacity_and_a_412_says_refused(tmp_path, monkeypatch, capsys):
+    """Both print the CLI's same generic line; the launcher must not report capacity as a refusal."""
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions="")
+    monkeypatch.setenv("FAKE_NEW_FAIL", "1")                 # 503 Service Unavailable
+    with pytest.raises(C.LaunchError):
+        co.ensure_session(30)
+    out = capsys.readouterr().out
+    attempts = [l for l in out.splitlines() if "attempt" in l and "next try" not in l]
+    assert attempts, out
+    assert all("no capacity" in l for l in attempts), attempts
+    assert not any("refused" in l.lower() for l in attempts), attempts
+
+
 def test_the_cli_does_not_retry_inside_one_new(tmp_path, monkeypatch):
     """One attempt per `colab new`: the launcher's loop owns the cadence and can adopt between tries.
 

@@ -332,7 +332,15 @@ class Colab:
                 return self.session
             r = self.c("new", "-s", self.session, "--gpu", self.gpu, mutating=True, timeout=300)
             why = re.search(r"Service Unavailable|Backend rejected[^\n]*|quota[^.\n]*|[A-Za-z]*Error[^|\n]*", r.out)
-            refused = REFUSED if re.search(r"TooManyAssignments|Allocation refused|precondition failed", r.out) else ""
+            # A 412 means a real assignment is in the way (stop it). A 503 is capacity that may open next
+            # second. Both used to print the CLI's generic "too many active sessions or capacity" line, which
+            # reads as terminal and hides which of the two happened -- so name the one actually received.
+            if re.search(r"Allocation refused|precondition failed|TooManyAssignments", r.out):
+                refused = REFUSED
+            elif re.search(r"503|Service Unavailable", r.out, re.I):
+                refused = "no capacity for a " + self.gpu + " right now (HTTP 503); retrying"
+            else:
+                refused = ""
             # The list after `new` decides what happened. Unknown is not "assigned" and is not a reason for a second
             # `new`: wait for a valid listing first.
             d = self._choose()
