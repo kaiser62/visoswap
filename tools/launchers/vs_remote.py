@@ -69,8 +69,11 @@ def pip(*a):
     if rc: print(out[-800:]); print("VS_FAIL deps pip " + " ".join(a)[:80]); sys.exit(0)
 if need:
     print("installing:", " ".join(need)); pip(*need)
-if not shutil.which("ffmpeg"):
-    sh("apt-get update -qq && apt-get install -y -qq ffmpeg >/dev/null 2>&1", timeout=600)
+if not shutil.which("ffmpeg") or not shutil.which("aria2c"):
+    # aria2c is the model downloader's parallel fetch: one `requests` stream measured
+    # 16 kB/s from this host, where 16 aria2 connections finish the same 261 MB file in
+    # seconds. Same apt call, so the extra package costs no time.
+    sh("apt-get update -qq && apt-get install -y -qq ffmpeg aria2 >/dev/null 2>&1", timeout=600)
 # onnxruntime-gpu must match torch's CUDA major (same rule as visoswap_kaggle.ipynb cell 4); torch is never touched
 rc, cu = sh([sys.executable, "-c", "import torch;print((torch.version.cuda or '0').split('.')[0])"])
 cu = cu.strip().splitlines()[-1] if cu.strip() else "0"
