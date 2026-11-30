@@ -1184,3 +1184,61 @@ def test_both_launchers_accept_a_key_and_the_ui_can_ask_for_it():
     flags = A.build_flags("kaggle", "launch", {"api_key": "on"}, home)
     assert flags == ["--api-key-file", str(home / A.API_KEY_FILE)]
     assert A.build_flags("kaggle", "launch", {"api_key": "off"}, home) == ["--no-api-key"]
+
+
+# ---------- cuDNN tree coherency on the CUDA 13 image ----------
+# The CUDA 13 image ships nvidia-cudnn-cu13 (what torch wants) AND an orphan nvidia-cudnn-cu12.
+# Both unpack into one nvidia/cudnn/lib directory and share libcudnn*.so.9 names, so the tree ends
+# up a mix of cu12 and cu13 builds and cuDNN Frontend rejects Conv nodes. The launcher must rewrite
+# cu13's own files last -- a plain install would not, because the files already exist at the same
+# version and pip would consider them satisfied.
+def test_remote_deps_rewrite_the_cudnn_tree_after_the_ort_install():
+    d = vs_remote.DEPS
+    assert "nvidia-cudnn-cu13" in d
+    assert "--force-reinstall" in d and "--no-deps" in d
+
+
+def test_cudnn_rewrite_is_inside_the_cuda13_branch_only():
+    """Structural, not positional-by-line-number: the rewrite must follow the CUDA 13 ORT install.
+
+    The CUDA 12 branch is the earlier one and installs its own pinned cu12 wheels; the rewrite must
+    not leak into it, because on a CUDA 12 image the cu12 tree is the coherent one.
+    """
+    d = vs_remote.DEPS
+    ort13 = d.index('"onnxruntime-gpu>=1.27"')
+    rewrite = d.index("nvidia-cudnn-cu13")
+    assert rewrite > ort13, "cu13 rewrite must come after the CUDA 13 onnxruntime-gpu install"
+    # The CUDA 13 install is the last one in the script, so no rewrite may precede it.
+    assert d.count("--force-reinstall") == 1
+
+
+def test_cuda12_branch_still_installs_the_cu12_wheels_only():
+    d = vs_remote.DEPS
+    assert "onnxruntime-gpu>=1.20,<1.27" in d
+    cu12_part = d[: d.index('"onnxruntime-gpu>=1.27"')]
+    assert "nvidia-cudnn-cu13" not in cu12_part
+    assert "nvidia-cudnn-cu12" in cu12_part
+
+
+def test_deps_with_the_cudnn_rewrite_still_renders_and_compiles():
+    compile(vs_remote.render(vs_remote.DEPS, repo_dir="/r", token_file="/t", ref="m", repo_url="u", subset="default",
+                             restart=False, profile=None, concurrency=None, wait=1, which=[], lines=1, poll=1), "x", "exec")
+
+
+def test_kaggle_notebook_rewrites_the_cudnn_tree_after_the_ort_install():
+    nb = json.loads((L.parents[1] / "visoswap_kaggle.ipynb").read_text(encoding="utf-8"))
+    assert len(nb["cells"]) == 7
+    src = "".join(nb["cells"][4]["source"])
+    assert "nvidia-cudnn-cu13" in src
+    assert "--force-reinstall" in src and "--no-deps" in src
+    assert src.index("nvidia-cudnn-cu13") > src.index('"onnxruntime-gpu>=1.27"'), \
+        "the cu13 rewrite must follow the CUDA 13 onnxruntime-gpu install"
+    # Compile only the cells without IPython magics: IPython is not installed in this venv, so a
+    # magic-bearing cell cannot be compiled here. The Kaggle run is what proves those cells.
+    for i, cell in enumerate(nb["cells"]):
+        if cell["cell_type"] != "code":
+            continue
+        body = "".join(cell["source"])
+        if "!" in body or "%" in body:
+            continue
+        compile(body, "cell%d" % i, "exec")
