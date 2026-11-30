@@ -35,6 +35,14 @@ elif cmd == "new":
     open(sf, "w").write(f"[{name}] gpu-{gpu.lower()}-fake | Hardware: {gpu} | Shape: Standard | Variant: GPU\n")
 elif cmd == "exec":
     script = open(args[args.index("-f") + 1]).read()
+    # FAKE_EXEC_DROP=<n>: the first n execs die with what a real dropped channel prints, then behave.
+    _drops = int(os.environ.get("FAKE_EXEC_DROP", "0") or 0)
+    if _drops:
+        _n = int(open(os.path.join(d, "exec_drops")).read()) if os.path.exists(os.path.join(d, "exec_drops")) else 0
+        if _n < _drops:
+            open(os.path.join(d, "exec_drops"), "w").write(str(_n + 1))
+            sys.stderr.write("RuntimeError: Connection was lost.\n")
+            sys.exit(1)
     if "VS_PROBE" in script:
         p = {"gpu": "Tesla T4", "deps_missing": [], "repo": True, "sha": "abc1234", "models": 7, "cloudflared": True,
              "token_file": bool(os.environ.get("FAKE_TOKEN_FILE")), "uvicorn": bool(os.environ.get("FAKE_UVICORN")), "tunnel": False, "health": False,
@@ -42,6 +50,8 @@ elif cmd == "exec":
         print("VS_PROBE " + json.dumps(p)); print("VS_OK probe")
     elif os.environ.get("FAKE_LOGS") and "VS_OK logs" in script:
         print("--- /content/uvicorn.log\nINFO started\nVISOSWAP_API_KEY=%s\nJWT eyJhbGciOiJIUzI1NiJ9abcdefghijklmnopqrstuv\nINFO done\nVS_OK logs" % os.environ.get("FAKE_LOG_SECRET", "s3cretvalue123"))
+    elif os.environ.get("FAKE_EXEC_FAIL"):
+        print("fatal: could not clone"); print("VS_FAIL %s boom" % os.environ["FAKE_EXEC_FAIL"])
     else:
         for step in ("deps", "repo", "models", "start", "logs"):
             if f'"VS_OK {step}"' in script or f"VS_OK {step}" in script:

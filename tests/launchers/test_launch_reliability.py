@@ -195,6 +195,39 @@ def _adoptable(tmp_path, monkeypatch, sessions=ORPHAN, endpoint="gpu-l4-other"):
     return co, clk, d
 
 
+def test_a_dropped_exec_is_retried_not_failed(tmp_path, monkeypatch):
+    """`colab exec` drops with "Connection was lost" mid-step; the step is idempotent, so run it again.
+
+    Before this, one dropped exec returned no marker and failed the whole launch -- observed live as
+    "repo: still waiting for the VM" for six minutes and then a failed job.
+    """
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions="[l4] gpu-l4-fake | Hardware: L4 | Shape: Standard | Variant: GPU\n")
+    monkeypatch.setenv("FAKE_EXEC_DROP", "2")            # two losses, then the step answers
+    out = co.step("repo", "VS_OK repo", 60)
+    assert "VS_OK repo" in out
+    got = [c for c in calls(d) if c.startswith("exec")]
+    assert len(got) == 3, got                            # two dropped + one real
+
+
+def test_a_step_that_never_answers_gives_up_as_lost_contact(tmp_path, monkeypatch):
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions="[l4] gpu-l4-fake | Hardware: L4 | Shape: Standard | Variant: GPU\n")
+    monkeypatch.setenv("FAKE_EXEC_DROP", "99")           # every exec drops
+    co.sleep = clk.sleep
+    with pytest.raises(C.LaunchError) as e:
+        co.step("repo", "VS_OK repo", 60)
+    assert "lost contact" in str(e.value).lower()
+
+
+def test_a_real_step_failure_is_not_retried_as_a_drop(tmp_path, monkeypatch):
+    """A genuine VS_FAIL is not a transport problem: retrying it just burns time."""
+    co, clk, d = _colab(tmp_path, monkeypatch, sessions="[l4] gpu-l4-fake | Hardware: L4 | Shape: Standard | Variant: GPU\n")
+    monkeypatch.setenv("FAKE_EXEC_FAIL", "repo")
+    with pytest.raises(C.LaunchError):
+        co.step("repo", "VS_OK repo", 60)
+    got = [c for c in calls(d) if c.startswith("exec")]
+    assert len(got) == 1, got          # a VS_FAIL is final: no retry
+
+
 def test_a_503_says_capacity_and_a_412_says_refused(tmp_path, monkeypatch, capsys):
     """Both print the CLI's same generic line; the launcher must not report capacity as a refusal."""
     co, clk, d = _colab(tmp_path, monkeypatch, sessions="")

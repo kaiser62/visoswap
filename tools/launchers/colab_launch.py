@@ -53,6 +53,7 @@ API_KEY_BAD = re.compile(r'[\s;,"\\]')
 # Try often instead: the retry itself is the expensive part, the gap need not be.
 RETRY_INTERVAL_S = 5
 RETRY_MAX_INTERVAL_S = 20    # only a long streak slows down, to stop hammering an API that is not yielding
+LOST_CONNECTION = re.compile(r"Connection was lost|ConnectionError|RemoteDisconnected|Kernel is not responding", re.I)
 POLL_DROPS = 5                 # marker-less replies in a row before a polled step gives up (one dropped exec is routine)
 WORK_DROPS = 8                 # deps and models: their calls are short, and one new VM lost two in a row; about 15 min of silence
 DEPS_LIMIT_S = 40 * 60
@@ -335,9 +336,12 @@ class Colab:
             # A 412 means a real assignment is in the way (stop it). A 503 is capacity that may open next
             # second. Both used to print the CLI's generic "too many active sessions or capacity" line, which
             # reads as terminal and hides which of the two happened -- so name the one actually received.
-            if re.search(r"Allocation refused|precondition failed|TooManyAssignments", r.out):
+            # With the CLI's own retries off, a capacity failure now escapes as a traceback ending in
+            # "ColabRequestError: ... Service Unavailable", not as the friendly "Allocation refused" line,
+            # so match the exception text too. Order matters: 412 is a real assignment, 503 is capacity.
+            if re.search(r"Allocation refused|precondition failed|TooManyAssignments|\b412\b", r.out):
                 refused = REFUSED
-            elif re.search(r"503|Service Unavailable", r.out, re.I):
+            elif re.search(r"Service Unavailable|\b503\b", r.out, re.I):
                 refused = "no capacity for a " + self.gpu + " right now (HTTP 503); retrying"
             else:
                 refused = ""
@@ -431,8 +435,26 @@ class Colab:
         if name == "start":
             out = self._start(script, timeout, **cfg)
         else:
-            with self._heartbeat(name):
-                out = self.remote(name, script, timeout, **cfg)
+            # `colab exec` drops with "Connection was lost" mid-call -- routine on a fresh VM, and the step
+            # then returned no marker and failed the whole launch after one try. Every step is idempotent,
+            # so re-run the same script; only after `drops` silent calls in a row is the runtime really gone.
+            out, dead = "", 0
+            while True:
+                with self._heartbeat(name):
+                    out = self.remote(name, script, timeout, **cfg)
+                if self.run.dry_run or re.search(rf"VS_(OK|FAIL) {name}\b", out):
+                    break
+                last = (out.strip().splitlines() or ["no output"])[-1][:100]
+                conn = LOST_CONNECTION.search(out) or re.search(r"503|Service Unavailable", out, re.I)
+                if dead >= WORK_DROPS:
+                    raise LaunchError(f"lost contact with the Colab runtime during '{name}' ({last})",
+                                      "the VM may still be running this step: run `colab status -s %s`, or Start again "
+                                      "(every step is idempotent) / Stop to release the GPU" % self.session)
+                dead += 1
+                self.rep.log(f"{name}: no answer from the VM ({dead}/{WORK_DROPS}): {last}")
+                if not conn and dead > 1:
+                    break               # not a transport problem: retrying cannot help, the marker really failed
+                self.sleep(10)
         if self.run.dry_run:
             return out
         ok, why = markers(out, name)
