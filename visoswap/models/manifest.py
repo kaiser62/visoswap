@@ -43,7 +43,15 @@ __all__ = ["ManifestEntry", "tracked", "required_entries", "optional_entries", "
 
 #: The minimal set of models required for default face swap (RetinaFace detector,
 #: 4 ArcFace embedders for face card generation plus the CSCS ID adapter that
-#: ``recognize_cscs`` always loads alongside CSCSArcFace, and Inswapper128 engine).
+#: ``recognize_cscs`` always loads alongside CSCSArcFace, and Inswapper128 engine),
+#: plus the restorers the swap pipeline can load on its own.
+#:
+#: The restorers are here because ``FaceRestorerEnableToggle`` is a *pipeline*
+#: setting, not a download setting: a preset saved with it on reaches
+#: ``apply_facerestorer`` and calls ``load_model('GFPGANv1.4')`` directly, with no
+#: fallback. A ``default``-subset host therefore died with ``NO_SUCHFILE`` on the
+#: first polished frame. Every restorer is ``required`` in the manifest, so leaving
+#: them out of this set made the subset unable to run a preset the same repo ships.
 DEFAULT_SWAP_MODELS = frozenset({
     "RetinaFace",
     "Inswapper128ArcFace",
@@ -52,6 +60,9 @@ DEFAULT_SWAP_MODELS = frozenset({
     "CSCSArcFace",
     "CSCSIDArcFace",
     "Inswapper128",
+    "GFPGANv1.4",
+    "RestoreFormerPlusPlus",
+    "CodeFormer",
 })
 
 #: The execution providers ``visoswap/engine.py`` accepts. Mirrored here rather
