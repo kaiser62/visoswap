@@ -148,7 +148,7 @@ a GPU with retries every 30 s up to `--max-wait` (re-checking `colab sessions` a
 | Kernel disappears after 90 min | `MAX_RUNTIME_MIN` guard; use `--max-minutes N` (0 = never) with `--restart` |
 | Browser shows Cloudflare 1033 / 502 | tunnel or uvicorn still starting (about 5 min); health only counts when the body has `"status":"ok"` |
 | `--concurrency/--profile` refused on a running kernel | they only apply to a new kernel: add `--restart` |
-| Colab: no GPU after N minutes (`Service Unavailable`) | capacity is scarce; retry later, raise `--max-wait`, or switch `--gpu T4`/`L4`. `Backend rejected accelerator ... quota or entitlement` fails at once (not retried): use `--gpu T4` |
+| Colab: no GPU after N minutes (`Service Unavailable`) | capacity is scarce; retry later, raise `--max-wait`, or switch `--gpu T4`/`L4`. `Backend rejected accelerator ... quota or entitlement` fails at once (not retried): use `--gpu T4`. Retries start 5 s apart (the refusal itself already takes ~31 s) and slow to 20 s only after 9 attempts, so a short capacity window is not stepped over |
 | Colab: `Session '?' not found` | an orphan runtime (assigned on the server, unknown to the CLI). Launch once to adopt it, or `--down` to release it; `--status` shows it as `ORPHAN` |
 | Colab: `state: ORPHAN` in `--status` | a GPU is burning units with no local session: Start or Stop from the dashboard (or just launch) adopts it first; nothing is allocated |
 | Colab `no session has a GPU` | it was created as CPU: `--down` then launch |

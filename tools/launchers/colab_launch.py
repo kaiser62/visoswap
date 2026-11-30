@@ -38,7 +38,12 @@ REMOTE_REPO = "/content/visoswap"
 REMOTE_TOKEN = "/content/cf_token"
 REMOTE_API_KEY = "/content/api_key"      # VISOSWAP_API_KEY for uvicorn; no file = auth off
 API_KEY_BAD = re.compile(r'[\s;,"\\]')
-RETRY_INTERVAL_S = 30
+# Measured on ~/.config/colab-cli/colab.log (69 x 503, 14 x 200): a 503 already parks the request for
+# a median of 31 s inside the client call, while a 200 answers in a median of 4 s. The old extra 30 s
+# sleep made the real cadence about 52 s, so a capacity window that opened and closed in seconds was
+# missed. Try often instead: the retry itself is the expensive part, the gap need not be.
+RETRY_INTERVAL_S = 5
+RETRY_MAX_INTERVAL_S = 20    # only a long streak slows down, to stop hammering an API that is not yielding
 DEFAULT_GPU = "L4"       # L4 burns compute units while it exists (see `colab usage`); T4 is the cheaper option (--gpu T4)
 
 
@@ -55,6 +60,21 @@ def parse_sessions(out: str) -> List[Dict[str, str]]:
         hw = re.search(r"Hardware:\s*([^|]+)", m.group(3))
         res.append({"name": m.group(1), "id": m.group(2), "hardware": hw.group(1).strip() if hw else ""})
     return res
+
+
+def retry_delay(attempt: int) -> int:
+    """Seconds to wait before attempt N+1, measured from the END of attempt N.
+
+    A 503 already blocks for about 31 s inside the request (the server parks the request in its
+    capacity queue), so the loop adds only a small gap: the total cadence is what matters, and
+    adding a full interval on top of a 31 s wait only hides capacity windows. Increase the gap
+    once a streak shows the account is not getting a slot, so a long wait does not hammer the API.
+    """
+    if attempt <= 3:
+        return RETRY_INTERVAL_S
+    if attempt <= 9:
+        return RETRY_INTERVAL_S * 2
+    return RETRY_MAX_INTERVAL_S
 
 
 def choose_session(sessions: List[Dict[str, str]], wanted: str) -> Dict[str, str]:
@@ -213,7 +233,8 @@ class Colab:
             if hw and self.gpu.lower() not in hw.lower():
                 self.rep.log(f"note: the existing session has {hw}, not {self.gpu}; reusing it as is (it is never replaced; --down first to change GPU)")
             return self.session
-        self.rep.step(f"no session: requesting a {self.gpu} (retrying every {RETRY_INTERVAL_S}s for up to {max_wait // 60} min; GPU capacity is often 'Service Unavailable')")
+        self.rep.step(f"no session: requesting a {self.gpu} (retries for up to {max_wait // 60} min; capacity is often "
+                      f"'Service Unavailable', and each refusal already takes about half a minute on its own)")
         if self.run.dry_run:
             self.rep.log("[dry-run] would run: " + " ".join(new_cmd(self.exe, self.session, self.gpu)))
             return None
@@ -232,20 +253,27 @@ class Colab:
             if self._settle():
                 self.rep.log(f"session available after {n - 1} attempt(s)")
                 return self.session
+            t1 = self.clock()
             r = self.c("new", "-s", self.session, "--gpu", self.gpu, mutating=True, timeout=300)
+            took = int(self.clock() - t1)
             why = re.search(r"Service Unavailable|Backend rejected[^\n]*|quota[^.\n]*|[A-Za-z]*Error[^|\n]*", r.out)
             if re.search(r"rejected accelerator|quota or entitlement", r.out, re.I) and not self._settle():
                 # a permanent refusal for this account/GPU, not a capacity blip: retrying for 30 minutes cannot help
                 raise LaunchError(f"Colab refused a {self.gpu} for this account: " + (why.group(0)[:160] if why else "quota or entitlement"),
                                   "try --gpu T4 (free tier) or check your compute units / Colab plan")
             if self._settle():
-                self.rep.log(f"attempt {n}: {self.gpu} assigned")
+                self.rep.log(f"attempt {n}: {self.gpu} assigned after {int(self.clock() - t0)}s")
                 return self.session
-            self.rep.log(f"attempt {n}: {why.group(0) if why else (r.out.splitlines() or ['no output'])[-1][:80]}")
-            if self.clock() - t0 + RETRY_INTERVAL_S > max_wait:
-                raise LaunchError(f"no {self.gpu} became available within {max_wait // 60} min",
+            said = why.group(0)[:80] if why else (r.out.splitlines() or ["no output"])[-1][:80]
+            elapsed = int(self.clock() - t0)
+            delay = retry_delay(n)
+            # capacity windows here are minutes long, so say where the wait stands instead of
+            # repeating the same line: the caller needs to tell "still trying" from "stuck".
+            self.rep.log(f"attempt {n} after {took}s: {said} | waited {elapsed}s of {max_wait}s; next try in {delay}s")
+            if self.clock() - t0 + delay > max_wait:
+                raise LaunchError(f"no {self.gpu} became available within {max_wait // 60} min ({n} attempts)",
                                   "retry later, raise --max-wait, or try the other GPU (--gpu T4 / --gpu L4); capacity is often short at peak hours")
-            self.sleep(RETRY_INTERVAL_S)
+            self.sleep(delay)
 
     def _settle(self) -> bool:
         """True when a usable local session exists now; adopts a server-side one on the way.

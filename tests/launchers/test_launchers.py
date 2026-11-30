@@ -312,6 +312,29 @@ def test_retry_loop_times_out_with_clear_message(tmp_path, monkeypatch):
     assert sum(1 for c in calls(d) if c.startswith("new")) >= 2 and clk.t > 0
 
 
+def test_retry_delay_keeps_the_first_attempts_short_then_backs_off():
+    # Measured: a 503 already parks the request ~31 s, and a 200 answers in ~4 s, so a capacity window can
+    # open and close in seconds. The gap must stay well under the old 30 s or those windows are missed.
+    assert CL.retry_delay(1) == CL.RETRY_INTERVAL_S and CL.RETRY_INTERVAL_S <= 10
+    assert CL.retry_delay(1) + 31 < 52                 # total cadence must beat the measured old 52 s
+    # a long streak means the account is not getting a slot: slow down instead of hammering
+    assert CL.retry_delay(4) > CL.retry_delay(1) and CL.retry_delay(20) == CL.RETRY_MAX_INTERVAL_S
+    assert CL.RETRY_MAX_INTERVAL_S < 30
+    assert all(CL.retry_delay(n) <= CL.retry_delay(n + 1) for n in range(1, 20))
+
+
+def test_retry_loop_reports_progress_not_the_same_line(tmp_path, monkeypatch):
+    """The log must show attempt count, elapsed wait and the next delay, so 'still trying' is distinguishable."""
+    co, clk, d = _colab(tmp_path, monkeypatch, FAKE_NEW_FAIL="1")
+    lines = []
+    co.rep.log = lambda m, *a, **k: lines.append(m)      # capture instead of printing
+    with pytest.raises(C.LaunchError, match="attempts"):
+        co.ensure_session(60)
+    tries = [l for l in lines if l.startswith("attempt ")]
+    assert tries and "next try in" in tries[0] and "waited" in tries[0]
+    assert "Service Unavailable" in tries[0]
+
+
 def test_never_creates_second_session(tmp_path, monkeypatch):
     co, clk, d = _colab(tmp_path, monkeypatch, sessions=SESS)
     assert co.ensure_session(60) == "t4"
