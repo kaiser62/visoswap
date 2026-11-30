@@ -35,14 +35,33 @@ def _aria2c() -> "str | None":
         return found
     # Best effort, never fatal: this runs inside a notebook and inside `colab exec`,
     # where apt may be unavailable. The requests path below is the safety net.
+    #
+    # `apt-get update` first is not optional. A freshly created Colab VM has empty package
+    # lists, so a bare install fails with "Unable to locate package aria2" and the whole
+    # thing quietly falls back to one stream -- the exact case this exists to avoid.
+    for apt in (["apt-get"], ["sudo", "apt-get"]):
+        if not shutil.which(apt[0]):
+            continue
+        try:
+            subprocess.run(apt + ["update", "-qq"], capture_output=True, timeout=600, check=False)
+            subprocess.run(apt + ["install", "-y", "-qq", "aria2"], capture_output=True, timeout=600, check=False)
+        except (OSError, subprocess.SubprocessError):
+            continue
+        found = shutil.which("aria2c")
+        if found:
+            print("aria2c installed")
+            return found
+    # A local desktop host is not a Colab VM: brew on macOS, and on Windows the package
+    # managers are winget/choco. Same best-effort rule -- never block a download on this.
     for cmd in (
-        ["apt-get", "install", "-y", "-qq", "aria2"],
-        ["sudo", "apt-get", "install", "-y", "-qq", "aria2"],
+        ["brew", "install", "aria2"],
+        ["winget", "install", "-e", "--id", "aria2.aria2"],
+        ["choco", "install", "-y", "aria2"],
     ):
         if not shutil.which(cmd[0]):
             continue
         try:
-            subprocess.run(cmd, capture_output=True, timeout=600, check=False)
+            subprocess.run(cmd, capture_output=True, timeout=900, check=False)
         except (OSError, subprocess.SubprocessError):
             continue
         found = shutil.which("aria2c")
