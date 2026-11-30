@@ -227,6 +227,20 @@ def _apply_overrides(
     return merged
 
 
+def _contiguous(image: np.ndarray) -> np.ndarray:
+    """``np.ascontiguousarray``, fast for a channel-reversed colour view.
+
+    numpy copies such a view element by element, about 7 ms for a 720x1280
+    frame; ``cvtColor`` writes the same bytes far faster. ``swap`` does it twice.
+    """
+    if (
+        image.ndim == 3 and image.shape[2] == 3 and image.dtype == np.uint8
+        and image.strides[2] == -1
+    ):
+        return cv2.cvtColor(image[..., ::-1], cv2.COLOR_BGR2RGB)
+    return np.ascontiguousarray(image)
+
+
 def _processing_frame(frame: np.ndarray, target_width: Optional[int]) -> np.ndarray:
     """``frame`` resized down to ``target_width``, or ``frame`` itself.
 
@@ -459,7 +473,7 @@ class Engine:
         # FrameWorker consumes RGB and returns BGR -- see the flip at the top of
         # process_frame and the one on its return. Upstream's headless entry
         # point does this same flip on the way in.
-        frame_rgb = np.ascontiguousarray(frame_bgr[..., ::-1])
+        frame_rgb = _contiguous(frame_bgr[..., ::-1])
         worker = FrameWorker(
             frame_rgb, self.context, int(frame_number), is_single_frame=True
         )
@@ -474,7 +488,7 @@ class Engine:
                 (native_width, native_height),
                 interpolation=cv2.INTER_LANCZOS4,
             )
-        return np.ascontiguousarray(swapped)
+        return _contiguous(swapped)
 
     # -- internals --------------------------------------------------------
 
