@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import subprocess
 import sys
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -51,6 +52,30 @@ FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 #: difference a round trip at a time, which is the cost this feature exists to
 #: avoid. Names are the plan's, so a client written against the spec matches.
 FEATURES: tuple[str, ...] = ("frame-variants", "frame-pack")
+
+
+def _source_commit() -> str | None:
+    """The commit this checkout is on, or None outside a git checkout.
+
+    A GPU VM clones its own copy of the code, so this is how a client or an
+    operator tells which version is really serving.
+    """
+    root = Path(__file__).resolve().parent.parent
+    if not (root / ".git").exists():
+        return None
+    try:
+        out = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "HEAD"],
+            capture_output=True, text=True, timeout=5, check=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout.strip() or None
+
+
+#: Read once at import: the checkout can move under a running process, and what
+#: matters is the code that was loaded.
+SOURCE_COMMIT = _source_commit()
 
 
 def configure_logging(level: str) -> None:
@@ -208,6 +233,7 @@ def create_app() -> FastAPI:
             "auth": "required" if auth.auth_required() else "off",
             "webui": "on" if settings.webui_enabled else "off",
             "version": app.version,
+            "commit": SOURCE_COMMIT,
             # Cheapest possible capability signal: a client decides whether to
             # batch frames or ask for preview sizes from this list, so an older
             # backend it cannot use stays a 404 rather than a wasted round trip.

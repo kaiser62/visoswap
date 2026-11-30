@@ -9,7 +9,7 @@
     kaggle_launch.py --dry-run    show what would happen; no mutating command runs
 
 Config: ~/.visoswap/kaggle.env (CF_TUNNEL_TOKEN, VISOSWAP_HOSTNAME, KAGGLE_KERNEL, KAGGLE_DATASET,
-KAGGLE_BIN). See docs/launchers.md.
+KAGGLE_BIN, VISOSWAP_REF: branch, tag or commit the kernel runs, default master). See docs/launchers.md.
 """
 from __future__ import annotations
 
@@ -144,15 +144,23 @@ def decide(state: str, healthy: bool, restart: bool, knobs: bool) -> str:
     return "launch"  # MISSING or finished (COMPLETE/ERROR/CANCEL): a push makes a new version
 
 
+REF_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._/-]*")
+
+
 def inject_notebook(nb: dict, token: str, host: str, concurrency: Optional[int] = None, profile: bool = False,
                     max_minutes: Optional[int] = None, api_key: Optional[str] = None,
-                    extra_models: Optional[str] = None, webui: Optional[bool] = None) -> dict:
+                    extra_models: Optional[str] = None, webui: Optional[bool] = None,
+                    ref: Optional[str] = None) -> dict:
     """Fill the notebook knobs in a copy (never in the repo file)."""
     if token and not host:
         raise LaunchError("CF_TUNNEL_TOKEN is set but VISOSWAP_HOSTNAME is not", "set VISOSWAP_HOSTNAME in kaggle.env")
     nb = json.loads(json.dumps(nb))
     extra_line = "EXTRA_MODELS = ''"
     extra_applied = False
+    ref_line = "VISOSWAP_REF = 'master'"
+    ref_applied = False
+    if ref and not REF_RE.fullmatch(ref):
+        raise LaunchError(f"VISOSWAP_REF {ref!r} is not a branch, tag or commit name", "fix VISOSWAP_REF in kaggle.env")
     for cell in nb["cells"]:
         src = "".join(cell["source"])
         new = src
@@ -165,6 +173,9 @@ def inject_notebook(nb: dict, token: str, host: str, concurrency: Optional[int] 
                               f"_api_key = _api_key or {api_key!r}")
         if max_minutes is not None:
             new = new.replace("MAX_RUNTIME_MIN = 90", f"MAX_RUNTIME_MIN = {int(max_minutes)}")
+        if ref and ref_line in new:
+            new = new.replace(ref_line, "VISOSWAP_REF = " + repr(ref), 1)
+            ref_applied = True
         if extra_models and extra_line in new:
             new = new.replace(extra_line, "EXTRA_MODELS = " + repr(extra_models), 1)
             extra_applied = True
@@ -186,6 +197,10 @@ def inject_notebook(nb: dict, token: str, host: str, concurrency: Optional[int] 
             "the notebook has no EXTRA_MODELS line, so --extra-models cannot be applied",
             "restore EXTRA_MODELS = '' in the model cell of %s" % NOTEBOOK.name,
         )
+    if ref and not ref_applied:
+        # Same rule: running master while the user asked for another version is worse than not starting.
+        raise LaunchError("the notebook has no VISOSWAP_REF line, so VISOSWAP_REF cannot be applied",
+                          "restore VISOSWAP_REF = 'master' in the clone cell of %s" % NOTEBOOK.name)
     return nb
 
 
@@ -491,7 +506,8 @@ def build_bundle(cfg, slug, dataset, args, api_key: Optional[str] = None) -> Pat
     nb = inject_notebook(json.loads(NOTEBOOK.read_text()), cfg.get("CF_TUNNEL_TOKEN", "") if cfg.get("TUNNEL_MODE") != "quick" else "",
                          normalize_host(cfg.get("VISOSWAP_HOSTNAME", "")) if cfg.get("TUNNEL_MODE") != "quick" else "",
                          args.concurrency if isinstance(args.concurrency, int) else None, bool(args.profile), args.max_minutes,
-                         api_key, extra_models_choice(args, cfg), getattr(args, "webui", None))
+                         api_key, extra_models_choice(args, cfg), getattr(args, "webui", None),
+                         (cfg.get("VISOSWAP_REF") or "").strip() or None)
     d = Path(tempfile.mkdtemp(prefix="visoswap-kaggle-"))
     os.chmod(d, 0o700)
     (d / NOTEBOOK.name).write_text(json.dumps(nb, indent=1, ensure_ascii=False))
