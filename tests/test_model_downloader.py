@@ -108,3 +108,34 @@ def test_an_already_valid_file_is_not_downloaded_again(tmp_path, monkeypatch):
 def test_connections_are_parallel_not_one_stream(tmp_path, monkeypatch):
     # The whole point: --split == --max-connection-per-server == CONNECTIONS, and > 1.
     assert downloader.CONNECTIONS > 1
+
+
+def test_installing_aria2_runs_apt_update_first(tmp_path, monkeypatch):
+    """A fresh Colab VM has empty package lists, so `apt-get install aria2` alone fails.
+
+    Measured on a clean python:3.13-slim: a bare install leaves aria2c absent, and the
+    downloader then silently falls back to one stream -- the exact regression this guards.
+    """
+    calls = []
+
+    class FakeRun:
+        @staticmethod
+        def run(cmd, **kw):
+            calls.append(list(cmd))
+            if "update" not in cmd:
+                # the binary only appears once update+install have both run
+                downloader.shutil.which = lambda n: "/usr/bin/aria2c" if n == "aria2c" else None
+            return type("R", (), {"returncode": 0})()
+
+    monkeypatch.setattr(downloader.shutil, "which", lambda n: "/usr/bin/apt-get" if n == "apt-get" else None)
+    monkeypatch.setattr(downloader.subprocess, "run", FakeRun.run)
+    found = downloader._aria2c()
+    assert found == "/usr/bin/aria2c"
+    assert any("update" in c for c in calls), calls
+    assert any("install" in c and "aria2" in c for c in calls), calls
+
+
+def test_a_host_with_no_package_manager_still_downloads(tmp_path, monkeypatch):
+    # macOS/Windows/minimal images: no apt, no brew, no winget. Falling back is not a failure.
+    monkeypatch.setattr(downloader.shutil, "which", lambda name: None)
+    assert downloader._aria2c() is None

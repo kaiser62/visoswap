@@ -131,7 +131,8 @@ A kernel that is already running and healthy is reused; unknown status or expire
 Colab: CLI + login -> reuse the session (`l4`, or the only existing one, whatever its GPU is: a mismatch is logged; **never creates a second one**) or request
 a GPU with retries every 30 s up to `--max-wait` (re-checking `colab sessions` around every attempt) -> probe the VM
 -> Cloudflare (a token already at `/content/cf_token` on the VM is reused) -> pip install only what is missing
-(torch untouched; `onnxruntime-gpu` chosen by torch's CUDA major) -> git fetch/checkout the ref -> model bootstrap
+(torch untouched; `onnxruntime-gpu` chosen by torch's CUDA major), plus `ffmpeg` and `aria2` via the host's apt
+-> git fetch/checkout the ref -> model bootstrap
 -> upload token as a 600 file -> start uvicorn and cloudflared detached -> verify health through the public URL.
 `--restart` restarts the two processes in the same session. `--down` is the only code path that runs `colab stop`.
 
@@ -139,6 +140,7 @@ a GPU with retries every 30 s up to `--max-wait` (re-checking `colab sessions` a
 
 | Symptom | Cause / fix |
 |---|---|
+| Model download slow (<<1 MB/s, hours of ETA) | `aria2c` is missing on the host, so bootstrap fell back to one `requests` stream. Both hops install it: the Colab `deps` step runs `apt-get update && apt-get install aria2` alongside ffmpeg, the Kaggle notebook's system cell adds the same package, and the downloader itself installs it on demand (`apt-get update` first: a fresh VM has empty package lists, so a bare install silently finds nothing). Check with `aria2c --version`; `VISOSWAP_DL_CONNECTIONS` (default 16) sets the connection count |
 | `Kaggle CLI is not authenticated` | credentials expired: `tools/launchers/kaggle-launch.sh --login` |
 | `kernel status ... was denied` | Kaggle's message for a kernel that does not exist; the launcher cross-checks `kernels list` and refuses to guess if they disagree |
 | Colab: `no Google login stored` / login expired | run `tools/launchers/colab-launch.sh --login` in a terminal (it runs `colab usage`; paste the code; the launcher does this itself when run from a terminal); from the dashboard use Logins (relay code, token file, or the host bridge) |
