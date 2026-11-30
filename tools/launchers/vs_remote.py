@@ -84,6 +84,15 @@ if not prov.strip().startswith("True") or prov.strip().endswith("True") != (cu !
         pip("onnxruntime-gpu>=1.20,<1.27", "nvidia-cudnn-cu12", "nvidia-cuda-runtime-cu12", "nvidia-cublas-cu12", "nvidia-cufft-cu12", "nvidia-curand-cu12", "nvidia-cusolver-cu12", "nvidia-cusparse-cu12", "nvidia-nvjitlink-cu12")
     else:
         pip("onnxruntime-gpu>=1.27")
+        # The CUDA 13 image ships TWO cuDNN wheels that unpack into ONE directory: nvidia-cudnn-cu13
+        # (what torch wants) and an orphan nvidia-cudnn-cu12. Both write nvidia/cudnn/lib/libcudnn*.so.9,
+        # and last writer wins per file, so the tree ends up a mix of CUDA-12-built and CUDA-13-built
+        # objects. cuDNN Frontend then rejects Conv nodes ("OP not supported by CUDNN Frontend") and the
+        # face restorer dies on every frame. Rewriting cu13's own files last makes every shared name a
+        # cu13 build. Deliberately do NOT uninstall the orphan: uninstalling by RECORD would delete .so
+        # files cu13 also needs, and it is harmless once cu13 is written last. Pin no version: any cu13
+        # build is coherent, a pin would only rot.
+        pip("--force-reinstall", "--no-deps", "nvidia-cudnn-cu13")
     rc, prov = sh([sys.executable, "-c", "import onnxruntime as o;print('CUDAExecutionProvider' in o.get_available_providers())"])
     if "True" not in prov: print("VS_FAIL deps CUDAExecutionProvider missing after install"); sys.exit(0)
 print("VS_OK deps")
