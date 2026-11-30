@@ -554,7 +554,13 @@ class Recorder:
         try:
             s.output_dir.mkdir(parents=True, exist_ok=True)
             dest = _free_path(s.output_dir, f"{self._stem()}{suffix}", ".mp4")
-            shutil.copy2(source, dest)
+            # Under another name until it is whole: a listed take is downloaded.
+            incoming = dest.with_name(dest.name + PART_SUFFIX)
+            try:
+                shutil.copy2(source, incoming)
+                incoming.replace(dest)
+            finally:
+                incoming.unlink(missing_ok=True)
             self.exported_to = dest
             log.info("[RECORDER] project=%s exported=%s", self.project_id, dest.name)
         except Exception as exc:
