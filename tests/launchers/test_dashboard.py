@@ -128,6 +128,11 @@ sys.path.insert(0, str(L / "webui"))
 import argspec, dashboard as D  # noqa: E402
 
 
+def test_every_state_has_help_text():
+    """compose_target indexes STATE_HELP[st] directly, so a state without help text is a KeyError."""
+    assert set(D.STATES) == set(D.STATE_HELP)
+
+
 def dash(c, H, refresh=0, tries=100):
     for _ in range(tries):
         d = c.get(f"/api/dashboard?refresh={refresh}", headers=H).json()

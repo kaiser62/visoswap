@@ -19,7 +19,7 @@ HEALTH_KEYS = ("status", "concurrency", "auth", "default_backend", "version", "f
 STATES = ("down", "orphan", "starting", "queued", "running", "unreachable", "stranded", "healthy", "stopping", "error", "unknown")
 STATE_HELP = {
     "down": "not running", "orphan": "a GPU is assigned but nothing tracks it", "starting": "an action is starting it",
-    "queued": "waiting for a GPU",
+    "queued": "waiting for a GPU", "running": "running (health not confirmed)",
     "unreachable": "the platform says it runs, but nothing answers: it may be dead or still booting",
     "stranded": "a GPU session is held but no backend is serving: it still uses compute units",
     "healthy": "running and answering", "stopping": "being stopped", "error": "needs attention", "unknown": "checking...",
