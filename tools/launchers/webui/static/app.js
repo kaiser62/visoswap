@@ -3,7 +3,7 @@
    Secrets typed here are posted once and cleared; nothing but the access token (and the theme) is kept in localStorage. */
 const NAMES = {kaggle: "Kaggle", colab: "Colab"};
 const SUBS = {kaggle: "T4 x2 notebook kernel", colab: "L4 / T4 session"};
-const STATE_LABEL = {down: "Down", starting: "Starting", queued: "Queued", running: "Running", unreachable: "Unreachable", stranded: "GPU idle", healthy: "Healthy", stopping: "Stopping", error: "Error", unknown: "Checking"};
+const STATE_LABEL = {down: "Down", orphan: "Untracked GPU", starting: "Starting", queued: "Queued", running: "Running", unreachable: "Unreachable", stranded: "GPU idle", healthy: "Healthy", stopping: "Stopping", error: "Error", unknown: "Checking"};
 const $ = (id) => document.getElementById(id);
 let token = null;
 try { token = localStorage.getItem("vs_token"); } catch (e) { /* storage may be blocked */ }
@@ -82,13 +82,15 @@ function buildCard(t) {
   r.meta = h("dl", {class: "meta"});
   r.bar = h("div", {class: "bar", hidden: true}, h("i"));
   r.start = h("button", {class: "primary", type: "button", text: "Start"});
+  r.provision = t === "colab" ? h("button", {type: "button", text: "Hold GPU"}) : null;
   r.restart = h("button", {type: "button", text: "Restart"});
   r.stop = h("button", {class: "danger", type: "button", text: "Stop"});
   r.opts = optionsForm(t, r);
   const el = h("article", {class: "card", "aria-labelledby": "ct-" + t},
     h("div", {class: "card-head"}, h("div", {}, h("h3", {id: "ct-" + t, text: NAMES[t]}), h("p", {class: "state-help", text: SUBS[t]})), r.badge),
-    r.help, r.urlrow, r.notes, r.meta, r.bar, r.opts.details, h("div", {class: "actions"}, r.start, r.restart, r.stop));
+    r.help, r.urlrow, r.notes, r.meta, r.bar, r.opts.details, h("div", {class: "actions"}, r.start, ...(r.provision ? [r.provision] : []), r.restart, r.stop));
   r.start.onclick = () => runAction(t, "start", r.opts.read());
+  if (r.provision) r.provision.onclick = () => runAction(t, "provision", {});
   r.restart.onclick = async () => { if (await ask("Restart " + NAMES[t] + "?", "The backend restarts (about a minute offline). Options above are applied.", "Restart")) runAction(t, "restart", r.opts.read()); };
   r.stop.onclick = async () => {
     const extra = t === "colab" ? " A new GPU session may be hard to get and L4 uses compute units." : " Starting again takes about 5 minutes.";
@@ -174,6 +176,8 @@ function updateCard(t, d) {
   }
   const busy = d.busy || (!!activeJob && activeTarget === t);
   r.start.disabled = busy || d.state === "healthy" || d.state === "running" || d.state === "unreachable"; r.restart.disabled = busy || d.state === "down" || d.state === "queued";
+  // Hold GPU: Colab only, from a clean slate -- pays the slow allocation step ahead of time.
+  if (r.provision) r.provision.disabled = busy || d.state !== "down";
   r.stop.disabled = busy || d.state === "down";
   r.start.textContent = d.state === "stranded" ? "Retry setup" : "Start";
   r.stop.textContent = d.state === "stranded" ? "Release GPU" : "Stop";

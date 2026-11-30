@@ -305,12 +305,12 @@ def test_the_dashboard_card_shows_the_orphan_as_a_warning(tmp_path, monkeypatch)
     sys.path.insert(0, str(L / "webui"))
     import dashboard as D
     res = {"ok": True, "state": "SESSION_ONLY", "healthy": False, "url": "https://h.example.org",
-           "orphan": True, "session": None, "gpu": "L4",
-           "summary": "a Colab L4 session is running, controlled from another machine; this machine cannot reach into it"}
+           "orphan": True, "orphan_endpoint": "gpu-l4-other", "adoptable": True, "session": None, "gpu": "L4",
+           "summary": "a Colab L4 GPU is assigned but nothing tracks it; it bills while it exists"}
     card = D.compose_target("colab", res, None, {}, None, 0.0)
-    assert card["state"] == "stranded"                       # never "down": it bills
-    assert card["orphan"] is True
-    assert any("another machine" in w for w in card["warnings"])
+    assert card["state"] == "orphan"                         # its own state: billing and adoptable, never "down"
+    assert card["orphan"] is True and card["adoptable"] is True
+    assert any("nothing tracks it" in w for w in card["warnings"])
 
 
 # =========== Part 3: Stop must be confirmed

@@ -16,9 +16,10 @@ from vs_common import http_get, write_private
 
 KAGGLE_DEFAULT_MAX_MIN = 90        # MAX_RUNTIME_MIN in visoswap_kaggle.ipynb
 HEALTH_KEYS = ("status", "concurrency", "auth", "default_backend", "version", "ffmpeg", "ytdlp")
-STATES = ("down", "starting", "queued", "running", "unreachable", "stranded", "healthy", "stopping", "error", "unknown")
+STATES = ("down", "orphan", "starting", "queued", "running", "unreachable", "stranded", "healthy", "stopping", "error", "unknown")
 STATE_HELP = {
-    "down": "not running", "starting": "an action is starting it", "queued": "waiting for a GPU",
+    "down": "not running", "orphan": "a GPU is assigned but nothing tracks it", "starting": "an action is starting it",
+    "queued": "waiting for a GPU",
     "unreachable": "the platform says it runs, but nothing answers: it may be dead or still booting",
     "stranded": "a GPU session is held but no backend is serving: it still uses compute units",
     "healthy": "running and answering", "stopping": "being stopped", "error": "needs attention", "unknown": "checking...",
@@ -206,6 +207,9 @@ def normalize_state(target: str, status: Optional[dict], busy_action: Optional[s
     if status.get("ok") is False:
         return "error"
     raw = str(status.get("state") or "").upper()
+    if status.get("orphan"):
+        # Untracked, not merely idle: the launcher can adopt it, so it must not read as plain "down" either.
+        return "orphan"
     if raw == "QUEUED":
         return "queued"
     if raw == "RUNNING":
@@ -251,9 +255,12 @@ def compose_target(target: str, status: Optional[dict], health: Optional[dict], 
         if live and status.get("uptime_s") is not None:
             out["uptime_s"], out["uptime_source"] = int(status["uptime_s"]), "backend process age"
         if status.get("orphan") and not busy_action:
-            # Started on another machine: this dashboard can see it but cannot drive it, so it is never Stop-able.
-            out["warnings"].append(status.get("summary") or "a Colab session is running but is controlled from another machine")
+            # A runtime nothing tracks. It bills, and the launcher can adopt it without allocating a new GPU,
+            # so the card says that instead of claiming the session belongs to another machine.
+            out["warnings"].append(status.get("summary") or "a Colab GPU is assigned but nothing tracks it; it still uses compute units")
             out["orphan"] = True
+            out["orphan_endpoint"] = status.get("orphan_endpoint")
+            out["adoptable"] = bool(status.get("adoptable"))
         elif raw == "SESSION_ONLY" and not busy_action:
             out["warnings"].append("A Colab GPU session exists but the backend is not running: it still uses compute units. Retry setup (Start) to finish it, or release the GPU (Stop) to end the billing.")
     else:

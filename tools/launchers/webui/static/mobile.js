@@ -5,7 +5,7 @@
    a prompt are posted once and cleared. */
 const NAMES = { kaggle: "Kaggle", colab: "Colab" };
 const SUBS = { kaggle: "T4 x2 notebook kernel", colab: "L4 / T4 session" };
-const STATE_LABEL = { down: "Down", starting: "Starting", queued: "Queued", running: "Running", unreachable: "Unreachable", stranded: "GPU idle", healthy: "Healthy", stopping: "Stopping", error: "Error", unknown: "Checking" };
+const STATE_LABEL = { down: "Down", orphan: "Untracked GPU", starting: "Starting", queued: "Queued", running: "Running", unreachable: "Unreachable", stranded: "GPU idle", healthy: "Healthy", stopping: "Stopping", error: "Error", unknown: "Checking" };
 const $ = (id) => document.getElementById(id);
 let token = null;
 try { token = localStorage.getItem("vs_token"); } catch (e) { /* storage may be blocked */ }
@@ -98,6 +98,7 @@ function buildCard(t) {
   r.meta = h("dl", { class: "meta" });
   r.bar = h("div", { class: "bar", hidden: true }, h("i"));
   r.start = h("button", { class: "btn primary wide", type: "button", text: "Start" });
+  r.provision = t === "colab" ? h("button", { class: "btn", type: "button", text: "Hold GPU" }) : null;
   r.restart = h("button", { class: "btn", type: "button", text: "Restart" });
   r.stop = h("button", { class: "btn danger", type: "button", text: "Stop" });
   r.opts = optionsForm(t);
@@ -108,9 +109,10 @@ function buildCard(t) {
       r.badge),
     r.help, r.urlrow, r.notes, r.meta, r.bar,
     r.opts.details,
-    h("div", { class: "actions" }, r.start, r.restart, r.stop));
+    h("div", { class: "actions" }, r.start, ...(r.provision ? [r.provision] : []), r.restart, r.stop));
 
   r.start.onclick = () => runAction(t, "start", r.opts.read());
+  if (r.provision) r.provision.onclick = () => runAction(t, "provision", {});
   r.restart.onclick = async () => {
     if (await ask("Restart " + NAMES[t] + "?", "The backend restarts (about a minute offline). Options above are applied.", "Restart"))
       runAction(t, "restart", r.opts.read());
@@ -208,6 +210,8 @@ function updateCard(t, d) {
   }
   const busy = d.busy || (!!activeJob && activeTarget === t);
   r.start.disabled = busy || d.state === "healthy" || d.state === "running" || d.state === "unreachable";
+  // Hold GPU: Colab only, and only from a clean slate -- the point is to pay the slow step ahead of time.
+  if (r.provision) r.provision.disabled = busy || d.state !== "down";
   r.restart.disabled = busy || d.state === "down" || d.state === "queued";
   r.stop.disabled = busy || d.state === "down";
   r.start.textContent = d.state === "stranded" ? "Retry setup" : "Start";
