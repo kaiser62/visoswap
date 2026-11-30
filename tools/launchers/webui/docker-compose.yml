@@ -16,6 +16,10 @@ services:
       LAUNCHER_BRIDGE_URL: "${LAUNCHER_BRIDGE_URL:-}"
       LAUNCHER_FAKE: "${LAUNCHER_FAKE:-}"
       FAKE_NEEDS_LOGIN: "${FAKE_NEEDS_LOGIN:-}"
+      # The git ref the VM clones. Default master; set it to a branch to deploy work that is not
+      # merged yet (the Colab/Kaggle runtime pulls its own copy of visoswap, so unmerged code is
+      # otherwise silently ignored even though the container is running it).
+      VISOSWAP_REF: "${VISOSWAP_REF:-}"
     extra_hosts:
       - "host.docker.internal:host-gateway"   # Linux; Docker Desktop provides it already
     volumes:
