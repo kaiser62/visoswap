@@ -77,6 +77,8 @@ CREATE TABLE IF NOT EXISTS frames (
     generation_duration  REAL,
     -- 1: no swap was applied, so the source picture is the one to show.
     passthrough          INTEGER NOT NULL DEFAULT 0,
+    -- 1: queued by the gap fill that follows a stop.
+    gap_filled           INTEGER NOT NULL DEFAULT 0,
     attempts             INTEGER NOT NULL DEFAULT 0,
     error                TEXT,
     next_retry_at        REAL,
@@ -142,10 +144,12 @@ class Database:
                     f"ALTER TABLE projects ADD COLUMN {column} {ddl}"
                 )
         cur = await self.conn.execute("PRAGMA table_info(frames)")
-        if "passthrough" not in {row["name"] for row in await cur.fetchall()}:
-            await self.conn.execute(
-                "ALTER TABLE frames ADD COLUMN passthrough INTEGER NOT NULL DEFAULT 0"
-            )
+        have = {row["name"] for row in await cur.fetchall()}
+        for column in ("passthrough", "gap_filled"):
+            if column not in have:
+                await self.conn.execute(
+                    f"ALTER TABLE frames ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0"
+                )
         await self.conn.commit()
 
     async def _migrate_project_names(self) -> None:
@@ -354,6 +358,32 @@ class Database:
             (project_id, STATUS_PENDING),
         )
         return int((await cur.fetchone())[0])
+
+    async def enqueue_gap_fill(
+        self, project_id: str, timestamps: list[float], priority: int
+    ) -> None:
+        """Queue the frames a gap fill is to render, and mark them as its work.
+
+        A failed frame is marked but not queued again, so it counts as a gap
+        that is left.
+        """
+        await self.enqueue_frames(project_id, timestamps, priority)
+        await self.conn.executemany(
+            "UPDATE frames SET gap_filled = 1 WHERE project_id = ? AND timestamp = ?",
+            [(project_id, _q(t)) for t in timestamps],
+        )
+        await self.conn.commit()
+
+    async def gap_fill_counts(self, project_id: str) -> dict[str, int]:
+        """`total` frames the latest gap fill set out to make, how many are
+        `done`, and how many are still missing (`left`). All zero without one."""
+        cur = await self.conn.execute(
+            "SELECT COUNT(*), COALESCE(SUM(status = ?), 0) FROM frames "
+            "WHERE project_id = ? AND gap_filled = 1",
+            (STATUS_COMPLETED, project_id),
+        )
+        total, done = await cur.fetchone()
+        return {"total": int(total), "done": int(done), "left": int(total) - int(done)}
 
     async def max_enqueued_timestamp(self, project_id: str) -> float | None:
         """Highest timestamp currently in the frames table."""

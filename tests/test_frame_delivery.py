@@ -373,7 +373,7 @@ def test_a_pack_of_nothing_but_404s_is_still_a_valid_response(client):
 # --------------------------------------------------------------------------- task 3: features
 def test_health_advertises_both_features(client):
     body = client.get("/api/health").json()
-    assert body["features"] == ["frame-variants", "frame-pack"]
+    assert body["features"] == ["frame-variants", "frame-pack", "gap-fill"]
 
 
 def test_health_stays_open_and_cheap_with_a_key_set(monkeypatch, tmp_path):

@@ -8,6 +8,7 @@ browser frame events, so there is no cumulative drift.
 from __future__ import annotations
 
 import asyncio
+import bisect
 import logging
 import math
 import time
@@ -53,6 +54,10 @@ MIN_STREAM_RATE = 0.5
 # Ladder stop for `snap_rate`. At 60fps this is one generated frame every ~2.1s,
 # which is already `MIN_STREAM_RATE` territory.
 _MAX_GRID_DIVISOR = 128
+# Gap fill bridges holes up to this long between two finished frames: the coarsest
+# spacing the planner itself plans (`MIN_STREAM_RATE`). A longer hole separates
+# two stretches (a seek), and what lies between them was never asked for.
+GAP_BRIDGE_SECONDS = 1.0 / MIN_STREAM_RATE
 
 
 # --- pure timestamp math -----------------------------------------------------
@@ -211,6 +216,50 @@ def targets_for_rate(
     return [quantize((first + i) / rate) for i in range(count)]
 
 
+def fill_rate(project: dict[str, Any]) -> float:
+    """Targets per second of a finished take: every source frame, except in
+    interval mode, where the sparse grid is what the user asked for."""
+    mode = project.get("generation_mode") or MODE_INTERVAL
+    if not project.get("full_video_mode") and mode == MODE_INTERVAL:
+        return grid_rate(project)
+    fps = float(project.get("fps") or 0.0)
+    return fps if fps > 0 else FALLBACK_FPS
+
+
+def gap_targets(present: list[float], rate: float) -> list[float]:
+    """Grid timestamps missing inside the stretches that `present` covers.
+
+    `present` is sorted. Nothing before the first or after the last frame of a
+    stretch is returned. A target with a frame within half a step counts as
+    covered, so a frame slightly off the grid is not rendered twice. Unlike
+    `targets_for_rate` there is no cap on the count.
+    """
+    if rate <= 0:
+        raise ValueError("rate must be > 0")
+    if len(present) < 2:
+        return []
+    step = 1.0 / rate
+    # The slack absorbs millisecond rounding of the stored timestamps.
+    bridge = max(GAP_BRIDGE_SECONDS, 2.5 * step) + 0.002
+    reach = 0.5 * step - 0.001
+    targets: list[float] = []
+    for before, after in zip(present, present[1:]):
+        if after - before > bridge:
+            continue
+        for index in range(math.floor(before * rate), math.ceil(after * rate) + 1):
+            ts = quantize(index / rate)
+            if before + reach < ts < after - reach:
+                targets.append(ts)
+    # Off-grid neighbours can offer the same target twice, or one a third frame
+    # already covers.
+    wanted: list[float] = []
+    for ts in sorted(set(targets)):
+        at = bisect.bisect_left(present, ts)
+        if all(abs(ts - near) > reach for near in present[max(0, at - 1):at + 1]):
+            wanted.append(ts)
+    return wanted
+
+
 def generation_window(
     current_time: float, lookahead: float, duration: float | None
 ) -> tuple[float, float]:
@@ -295,6 +344,16 @@ class ProjectScheduler:
         #: A forced stop's detached cleanup, kept so a caller that needs the
         #: encoder's file handle back can wait for it. See `wait_closed`.
         self._reaper: asyncio.Task[None] | None = None
+        #: True while the run, already stopped by the user, renders the frames
+        #: its generated stretches are missing. `running` stays True meanwhile.
+        self.filling = False
+        #: Held while a fill is being set up, so neither a stop nor a seek can
+        #: run in the middle of it.
+        self._fill_lock = asyncio.Lock()
+        self._recording_close: asyncio.Task[None] | None = None
+        #: The stop a completed fill runs on itself, in its own task: `stop`
+        #: cancels the fill loop, so the loop cannot run it.
+        self._finisher: asyncio.Task[None] | None = None
 
     # -- lifecycle ------------------------------------------------------------
 
@@ -318,6 +377,8 @@ class ProjectScheduler:
             project["full_video_mode"] if full_video is None else full_video
         )
         self.running = True
+        self.filling = False
+        self._finisher = None
         await self._start_recorder(project)
         self._planner = asyncio.create_task(
             self._plan_loop(), name=f"planner:{self.project_id}"
@@ -359,6 +420,7 @@ class ProjectScheduler:
         )
         message = f"I could not start the engine: {self._bind_error}"
         self.running = False
+        self.filling = False
         await self.db.update_project(self.project_id, status="error", error=message)
         hub.publish(
             self.project_id,
@@ -428,8 +490,17 @@ class ProjectScheduler:
         tail of the recording may be lost, because the alternative is a stop
         button that does not stop.
         """
-        self.running = False
+        finisher = self._finisher
+        if finisher is not None and finisher is not asyncio.current_task():
+            # A completed fill is already stopping this run; a second pass would
+            # announce it and compose it twice.
+            await asyncio.shield(finisher)
+            return
+        async with self._fill_lock:
+            was_filling, self.filling = self.filling, False
+            self.running = False
         self._wake.set()
+        closing, self._recording_close = self._recording_close, None
         tasks = [*self._workers]
         if self._planner:
             tasks.append(self._planner)
@@ -444,6 +515,9 @@ class ProjectScheduler:
             # caller, but a cancelled worker still has a generator to close and
             # the encoder still has a pipe to shut, so the work is handed to
             # the loop rather than dropped.
+            if closing is not None:
+                closing.cancel()
+                tasks.append(closing)
             self._reaper = asyncio.create_task(self._reap(tasks, recorder))
         else:
             if tasks:
@@ -456,16 +530,22 @@ class ProjectScheduler:
                 await self._drain_recording()
                 self.recorder = None
                 await recorder.aclose()
+            if closing is not None:
+                await asyncio.gather(closing, return_exceptions=True)
 
+        # An ended fill leaves nothing queued: what it did not render stays
+        # missing, and is counted as such.
+        if was_filling:
+            await self.db.cancel_all_pending(self.project_id)
         # A forced stop leaves `processing` rows behind: their worker was
         # cancelled mid-frame and will never settle them. Left alone they
         # would pin the recording watermark under them forever and make the
         # next status read claim work is still in flight.
-        if force:
+        if force or was_filling:
             abandoned = await self.db.cancel_processing(self.project_id)
             if abandoned:
                 log.info(
-                    "[SCHEDULER] project=%s force cancelled in-flight=%d",
+                    "[SCHEDULER] project=%s stop cancelled in-flight=%d",
                     self.project_id, abandoned,
                 )
         await self.db.update_project(self.project_id, status="idle")
@@ -474,6 +554,95 @@ class ProjectScheduler:
             "[SCHEDULER] project=%s stopped%s", self.project_id, " (forced)" if force else ""
         )
         await self._queue_compose()
+
+    # -- gap fill -------------------------------------------------------------
+
+    async def begin_fill(self) -> bool:
+        """Turn a running run into its gap fill. True while the run is filling.
+
+        False means there is nothing to fill (or no run), and the caller should
+        stop as usual. Only an explicit request gets here: `stop` never fills,
+        so a restart, a deleted face or a shutdown cannot start one.
+        """
+        async with self._fill_lock:
+            if not self.running:
+                return False
+            if self.filling:
+                return True
+            project = await self.db.get_project(self.project_id)
+            if project is None:
+                return False
+            project["full_video_mode"] = self.full_video_mode
+            rows = await self.db.list_frames(self.project_id)
+            present = [
+                row["timestamp"] for row in rows
+                if row["status"] in (STATUS_COMPLETED, STATUS_PROCESSING)
+            ]
+            targets = gap_targets(present, fill_rate(project))
+            if not targets or not self.running:
+                return False
+            # From here on the planner must not add work of its own.
+            self.filling = True
+            planner, self._planner = self._planner, None
+            if planner is not None:
+                planner.cancel()
+                await asyncio.gather(planner, return_exceptions=True)
+            # The live recording ends where the run did; the composed take is
+            # what picks up the filled frames.
+            recorder, self.recorder = self.recorder, None
+            if recorder is not None:
+                last = await self.db.last_generated_timestamp(self.project_id)
+                self._recording_close = asyncio.create_task(
+                    self._close_recording(recorder, last),
+                    name=f"recording-close:{self.project_id}",
+                )
+            # Queued work beyond the finished stretches is dropped; whatever of
+            # it is a gap is revived just below.
+            await self.db.cancel_all_pending(self.project_id)
+            await self.db.enqueue_gap_fill(self.project_id, targets, PRIORITY_IMMEDIATE)
+            self._planner = asyncio.create_task(
+                self._fill_loop(), name=f"fill:{self.project_id}"
+            )
+        log.info("[SCHEDULER] project=%s filling gaps=%d", self.project_id, len(targets))
+        await self._publish_fill()
+        return True
+
+    async def _close_recording(self, recorder: Recorder, last: float | None) -> None:
+        try:
+            if last is not None:
+                await recorder.drain_to(last)
+        except Exception:
+            log.exception("[RECORDER] project=%s drain failed", self.project_id)
+        finally:
+            await recorder.aclose()
+
+    async def _fill_loop(self) -> None:
+        """Wait for the queued gaps to settle, then stop the run for good."""
+        try:
+            while self.running:
+                counts = await self.db.counts(self.project_id)
+                await self._publish_counts()
+                await self._publish_fill()
+                if not counts.get(STATUS_PENDING, 0) and not counts.get(STATUS_PROCESSING, 0):
+                    break
+                try:
+                    await asyncio.wait_for(self._wake.wait(), timeout=1.0)
+                except asyncio.TimeoutError:
+                    pass
+                self._wake.clear()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # A run that can no longer tell when it is done must not stay running.
+            log.exception("[SCHEDULER] project=%s gap fill crashed", self.project_id)
+        if self.running:
+            self._finisher = asyncio.create_task(
+                self.stop(), name=f"fill-finish:{self.project_id}"
+            )
+
+    async def _publish_fill(self) -> None:
+        summary = await self.db.gap_fill_counts(self.project_id)
+        hub.publish(self.project_id, {"type": "gap_fill", **summary})
 
     async def _queue_compose(self) -> None:
         """Hand the finished run to the offline compose queue.
@@ -543,7 +712,10 @@ class ProjectScheduler:
         previous = self.current_time
         self.current_time = max(0.0, float(current_time))
         if seeked or abs(self.current_time - previous) > 2.0:
-            await self._reprioritize_for_seek()
+            async with self._fill_lock:
+                # A fill is not following the playhead: nothing to move.
+                if not self.filling:
+                    await self._reprioritize_for_seek()
         self._wake.set()
 
     async def _reprioritize_for_seek(self) -> None:

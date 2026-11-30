@@ -90,6 +90,11 @@ async def delete_project(
     project: dict[str, Any] = Depends(get_project), db: Database = Depends(get_db)
 ):
     project_id = project["id"]
+    scheduler = registry.peek(project_id)
+    if scheduler is not None and scheduler.filling:
+        raise HTTPException(
+            status_code=409, detail="stop the gap fill before deleting the project"
+        )
     await registry.stop(project_id)
     await db.delete_project(project_id)
     shutil.rmtree(cache.project_dir(project_id), ignore_errors=True)

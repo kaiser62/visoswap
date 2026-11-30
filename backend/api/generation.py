@@ -34,6 +34,12 @@ async def start_scheduler(
         raise HTTPException(status_code=400, detail="project has no source face")
     if not ffmpeg_available():
         raise HTTPException(status_code=503, detail="ffmpeg/ffprobe not found on PATH")
+    # A start deletes the previous run's frames, which a fill is still adding to.
+    filling = registry.peek(project["id"])
+    if filling is not None and filling.filling:
+        raise HTTPException(
+            status_code=409, detail="stop the gap fill before starting a new run"
+        )
 
     # Fail fast on unusable configuration rather than failing every frame.
     generator = build_generator(project, 0.0)
@@ -99,6 +105,7 @@ async def start_scheduler(
 @router.post("/{project_id}/scheduler/stop")
 async def stop_scheduler(
     force: bool = False,
+    fill: bool = False,
     project: dict[str, Any] = Depends(get_project),
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
@@ -109,7 +116,15 @@ async def stop_scheduler(
     a model call can hold that wait open for as long as the call takes. The
     forced stop is for exactly that case and trades the tail of the recording
     for a stop that always returns.
+
+    `?fill=true` first renders the frames missing inside what was generated and
+    stops by itself after that; the run reads as running until then. Any further
+    stop without `fill` ends it at once. With nothing missing it is a plain stop.
     """
+    if fill and not force:
+        scheduler = registry.peek(project["id"])
+        if scheduler is not None and await scheduler.begin_fill():
+            return await _status(project["id"], db)
     await registry.stop(project["id"], force=force)
     return await _status(project["id"], db)
 
@@ -200,8 +215,18 @@ async def _status(project_id: str, db: Database) -> dict[str, Any]:
         "current_time": scheduler.current_time if scheduler else 0.0,
         "counts": counts,
         "average_duration": await db.average_duration(project_id),
+        "fill": await fill_info(project_id, db),
         "recording": _recording_info(project_id),
     }
+
+
+async def fill_info(project_id: str, db: Database) -> dict[str, Any] | None:
+    """The latest gap fill, running or not. None when this run never had one."""
+    counts = await db.gap_fill_counts(project_id)
+    if not counts["total"]:
+        return None
+    scheduler = registry.peek(project_id)
+    return {"active": bool(scheduler and scheduler.filling), **counts}
 
 
 def _recording_info(project_id: str) -> dict[str, Any]:

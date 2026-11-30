@@ -178,6 +178,7 @@ async def list_frames(
                 "duration": row["generation_duration"],
                 "attempts": row["attempts"],
                 "passthrough": bool(row["passthrough"]),
+                "filled": bool(row["gap_filled"]),
                 "error": row["error"],
                 "url": (
                     cache.frame_url(

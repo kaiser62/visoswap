@@ -11,6 +11,7 @@ import logging
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from backend.api.generation import fill_info
 from backend.auth import key_ok
 from backend.models.database import db
 from backend.services.cache import UnsafePathError, validate_project_id
@@ -51,6 +52,7 @@ async def project_events(websocket: WebSocket, project_id: str) -> None:
             "project_id": project_id,
             "running": bool(scheduler and scheduler.running),
             "counts": counts,
+            "fill": await fill_info(project_id, db),
         }
     )
 
