@@ -966,3 +966,34 @@ def test_a_healthy_start_shows_healthy_at_once_without_a_new_status_probe(tmp_pa
     card = A.D.compose_target("colab", data, data.get("health_detail"), st.store.get("colab"), None, time.time())
     assert st.jobs[jid]["state"] == "done" and (card["state"], card["healthy"], card["url"]) == ("healthy", True, "https://h.example.org")
     release.set()
+
+
+def test_job_log_keeps_only_the_last_three_runs(tmp_path):
+    log = D.JobLog(tmp_path)
+
+    def run(n, action="start"):
+        if action in log.RUN_ACTIONS:
+            log.prune("colab", log.KEEP_RUNS - 1)
+        log.append("colab", [f"---- 2026-12-01 10:00:0{n} colab {action} ----", f"line {n}"])
+
+    log.append("colab", ["from before runs were marked"])
+    run(1)
+    run(2, "restart")
+    assert "from before runs were marked" in log.tail("colab", 100)       # nothing dropped until there are enough runs
+    run(3, "provision")
+    run(4, "stop")                                                       # not a run: stays with run 3
+    run(5)
+    lines = log.tail("colab", 100)
+    assert [l for l in lines if l.startswith("line ")] == ["line 2", "line 3", "line 4", "line 5"]
+    assert not (tmp_path / "webui_logs" / "colab.log.1").exists()
+    assert (log.path("colab").stat().st_mode & 0o777) == 0o600
+
+
+def test_job_log_prune_counts_runs_across_the_size_rotation(tmp_path, monkeypatch):
+    log = D.JobLog(tmp_path)
+    for n in range(1, 4):
+        monkeypatch.setattr(log, "MAX_BYTES", 10 if n == 3 else D.JobLog.MAX_BYTES)     # rotate before run 3
+        log.append("kaggle", [f"---- 2026-12-01 10:00:0{n} kaggle launch ----", f"line {n}"])
+    assert log.path("kaggle").with_suffix(".log.1").exists()
+    log.prune("kaggle", 2)
+    assert [l for l in log.tail("kaggle", 100) if l.startswith("line ")] == ["line 2", "line 3"]

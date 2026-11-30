@@ -270,6 +270,8 @@ function follow(job, t, act) {
   $("jobbox").hidden = false; $("log").textContent = ""; $("logfor").textContent = NAMES[t] + ": " + act;
   setJobState("running"); renderDash(); pollJob(); schedule(1500);
 }
+const JOB_BOX_LINES = 300;      // the full log stays on the server, under Logs
+function lastLines(text, n) { const all = text.split("\n"); return all.length > n + 1 ? all.slice(-(n + 1)).join("\n") : text; }
 function setJobState(s) { const b = $("jobstate"); b.className = "chip s-" + (s === "failed" ? "error" : s === "done" ? "healthy" : "starting"); b.textContent = s === "waiting" ? "Waiting for you" : s === "running" ? "Running" : s === "done" ? "Done" : "Failed"; }
 async function pollJob() {
   if (!activeJob) return;
@@ -278,7 +280,7 @@ async function pollJob() {
     const j = await api(`/api/jobs/${activeJob}?since=${since}`);
     if (gen !== pollGen) return;                  // a newer job is being followed
     const log = $("log");
-    if (j.lines.length) { const stick = log.scrollTop + log.clientHeight >= log.scrollHeight - 30; log.textContent += j.lines.join("\n") + "\n"; if (stick) log.scrollTop = log.scrollHeight; }
+    if (j.lines.length) { const stick = log.scrollTop + log.clientHeight >= log.scrollHeight - 30; log.textContent = lastLines(log.textContent + j.lines.join("\n") + "\n", JOB_BOX_LINES); if (stick) log.scrollTop = log.scrollHeight; }
     since = j.next; setJobState(j.state);
     if (j.state === "waiting" && j.prompt) { showPrompt(j.prompt); again(1500); return; }
     hidePrompt();

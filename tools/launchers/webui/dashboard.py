@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -63,8 +64,13 @@ class Store:
 
 
 class JobLog:
-    """Persistent launcher job log per target (already redacted lines), size-capped with one rotation."""
+    """Persistent launcher job log per target (already redacted lines): the last KEEP_RUNS runs, and size-capped
+    with one rotation so that a single endless run cannot fill the disk."""
     MAX_BYTES = 512 * 1024
+    KEEP_RUNS = 3
+    #: actions that begin a run; anything else (stop, login, ...) belongs to the run before it
+    RUN_ACTIONS = frozenset({"launch", "start", "restart", "provision"})
+    _RUN_HEADER = re.compile(r"^---- \S+ \S+ \S+ (?:%s) ----$" % "|".join(sorted(RUN_ACTIONS)))
 
     def __init__(self, home: Path):
         self.dir = home / "webui_logs"
@@ -72,6 +78,23 @@ class JobLog:
 
     def path(self, target: str) -> Path:
         return self.dir / f"{target}.log"
+
+    def prune(self, target: str, keep: int) -> None:
+        """Drop everything before the last `keep` run headers. A log with fewer headers is left alone."""
+        p = self.path(target)
+        old = p.with_suffix(".log.1")
+        with self.lock:
+            try:
+                text = "".join(f.read_text(encoding="utf-8", errors="replace") for f in (old, p) if f.exists())
+                lines = text.split("\n")
+                starts = [i for i, line in enumerate(lines) if self._RUN_HEADER.match(line)]
+                if len(starts) < keep:
+                    return
+                kept = "\n".join(lines[starts[-keep]:] if keep > 0 else [])
+                write_private(p, kept)
+                old.unlink(missing_ok=True)
+            except OSError:
+                pass
 
     def append(self, target: str, lines: List[str]) -> None:
         if not lines:

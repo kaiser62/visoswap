@@ -316,6 +316,8 @@ def start_job(target: str, action: str, options: Optional[dict] = None, confirm:
         for k in sorted(st.jobs, key=lambda k: st.jobs[k]["started"])[:10]:
             if st.jobs[k]["state"] not in ("running", "waiting"):
                 st.jobs.pop(k, None)
+    if action in st.joblog.RUN_ACTIONS:                              # make room: this run plus the ones before it
+        st.joblog.prune(target, st.joblog.KEEP_RUNS - 1)
     st.joblog.append(target, [f"---- {time.strftime('%Y-%m-%d %H:%M:%S')} {target} {action} ----"])
 
     def work():
