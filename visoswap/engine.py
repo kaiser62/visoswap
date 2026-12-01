@@ -559,10 +559,35 @@ class Engine:
             ok, frame = self._reader.read()
             self._reader_pos += 1
             if not ok or frame is None:
+                frame = self._read_tail(wanted)
+            if frame is None:
                 raise RuntimeError(
                     "could not read frame {} of {}".format(wanted, self._video_path)
                 )
             return frame
+
+    def _read_tail(self, wanted: int) -> Optional[np.ndarray]:
+        """The last decodable frame, for a request that ran off the end.
+
+        A target at exactly the clip's duration maps to frame ``count``, one
+        past the last, and containers can report a length or a frame count
+        slightly longer than what decodes. Only requests within a second of the
+        reported end qualify; a failed read anywhere else stays an error.
+        The caller holds ``_reader_lock``.
+        """
+        total = self._frame_count
+        slack = max(2, round(self._fps))
+        if total <= 0 or not total - slack <= wanted <= total + slack:
+            return None
+        # Wherever a failed read left the decoder, the next request must seek.
+        self._reader_pos = -1
+        newest = min(wanted, total) - 1
+        for candidate in range(newest, max(-1, newest - slack), -1):
+            self._reader.set(cv2.CAP_PROP_POS_FRAMES, candidate)
+            ok, frame = self._reader.read()
+            if ok and frame is not None:
+                return frame
+        return None
 
     def _detect_in_image(self, image_bgr: np.ndarray) -> list[FaceCard]:
         """The four-call detection sequence, over one BGR image.

@@ -68,6 +68,8 @@ def _reader(clip: str) -> Engine:
     engine._reader_lock = threading.Lock()
     engine._reader_pos = -1
     engine._video_path = clip
+    engine._fps = float(engine._reader.get(cv2.CAP_PROP_FPS))
+    engine._frame_count = int(engine._reader.get(cv2.CAP_PROP_FRAME_COUNT))
     return engine
 
 
@@ -144,5 +146,39 @@ def test_a_jump_past_the_walk_limit_seeks_rather_than_grabbing(clip):
         engine._read_frame(0)
         engine._read_frame(1 + GRAB_FORWARD_LIMIT + 5)
         assert engine._reader.grabs == 0
+    finally:
+        engine._reader.release()
+
+
+@pytest.mark.parametrize("past", [0, 1, 5])
+def test_a_request_just_past_the_end_returns_the_last_frame(clip, truth, past):
+    """A target at exactly the clip's duration maps to frame `count`."""
+    engine = _reader(clip)
+    try:
+        last = len(truth) - 1
+        engine._read_frame(last)
+        got = engine._read_frame(len(truth) + past)
+        assert np.array_equal(got, truth[last])
+        # The decoder position must stay usable afterwards.
+        assert np.array_equal(engine._read_frame(0), truth[0])
+    finally:
+        engine._reader.release()
+
+
+def test_an_overstated_frame_count_still_ends_on_the_last_real_frame(clip, truth):
+    engine = _reader(clip)
+    engine._frame_count = len(truth) + 7
+    try:
+        got = engine._read_frame(len(truth) + 6)
+        assert np.array_equal(got, truth[len(truth) - 1])
+    finally:
+        engine._reader.release()
+
+
+def test_a_request_far_past_the_end_is_still_an_error(clip):
+    engine = _reader(clip)
+    try:
+        with pytest.raises(RuntimeError, match="could not read frame"):
+            engine._read_frame(FRAMES + 500)
     finally:
         engine._reader.release()
