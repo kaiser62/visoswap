@@ -334,6 +334,8 @@ class ProjectScheduler:
         # Fixed span mode: `(start, end)` in seconds, independent of playback.
         self.target_range: tuple[float, float] | None = None
         self._range_cursor: float | None = None
+        #: True while a span walk (range or full video) has targets left to queue.
+        self._walking = False
         self.recorder: Recorder | None = None
         #: Consecutive `generator.bind()` failures across all workers. A bind that fails
         #: every time means the engine cannot run on this box at all (no CUDA build, a
@@ -367,6 +369,7 @@ class ProjectScheduler:
     ) -> None:
         self.target_range = target_range
         self._range_cursor = target_range[0] if target_range else None
+        self._walking = False
         if self.running:
             if full_video is not None:
                 self.full_video_mode = full_video
@@ -761,7 +764,11 @@ class ProjectScheduler:
                 self._note_throughput(counts.get(STATUS_COMPLETED, 0))
                 await self._plan_once(project)
                 await self._publish_counts()
-                await self._advance_recorder(counts, project)
+                # Read again: what was just planned is work still to come, and
+                # a recorder told otherwise closes the take early.
+                await self._advance_recorder(
+                    await self.db.counts(self.project_id), project
+                )
                 try:
                     await asyncio.wait_for(self._wake.wait(), timeout=2.0)
                 # `asyncio.TimeoutError` only became the builtin in 3.11. The
@@ -815,7 +822,8 @@ class ProjectScheduler:
             return
         self.recorder.set_frontier(await self.db.recording_watermark(self.project_id))
         outstanding = counts.get(STATUS_PENDING, 0) + counts.get(STATUS_PROCESSING, 0)
-        if outstanding == 0 and counts.get(STATUS_COMPLETED, 0) > 0:
+        done = outstanding == 0 and not self._walking
+        if done and counts.get(STATUS_COMPLETED, 0) > 0:
             self.recorder.finish()
 
     def _note_throughput(self, completed: int) -> None:
@@ -849,12 +857,13 @@ class ProjectScheduler:
         duration = project.get("duration")
 
         if self.target_range is not None:
-            await self._plan_range(rate, duration)
+            await self._plan_walk(*self.target_range, rate, duration, PRIORITY_IMMEDIATE)
             return
 
         if self.full_video_mode:
-            timestamps = targets_for_rate(0.0, duration or 0.0, rate, duration)
-            await self._enqueue(timestamps, PRIORITY_BACKGROUND, project)
+            await self._plan_walk(
+                0.0, duration or 0.0, rate, duration, PRIORITY_BACKGROUND
+            )
             # Still bias whatever is near playback so watching stays smooth.
             near = targets_for_rate(
                 self.current_time, self.current_time + IMMEDIATE_SPAN, rate, duration
@@ -936,31 +945,39 @@ class ProjectScheduler:
             )
         self._last_plan = time.time()
 
-    async def _plan_range(self, rate: float, duration: float | None) -> None:
+    async def _plan_walk(
+        self,
+        start: float,
+        end: float,
+        rate: float,
+        duration: float | None,
+        priority: int,
+    ) -> None:
         """Walk a fixed span, a queue-full at a time.
 
         `targets_for_rate` returns at most `MAX_ENQUEUE_PER_TICK`, always from
-        the start of the window, so a span longer than that would re-plan the
-        same first 400 targets forever. The cursor advances past what has been
-        enqueued instead, and only when the queue has drained enough to take
-        more — otherwise a ten-minute span at 24fps would enqueue 14k rows in
-        one pass and the memory and the seek-cancel scan both blow up.
+        the start of the window, so a longer span would re-plan the same first
+        targets forever and never get past them. The cursor advances past what
+        has been enqueued instead, and only when the queue has drained enough to
+        take more — otherwise a ten-minute span at 24fps would enqueue 14k rows
+        in one pass and the memory and the seek-cancel scan both blow up.
         """
-        assert self.target_range is not None
-        start, end = self.target_range
         cursor = self._range_cursor if self._range_cursor is not None else start
         if cursor > end:
+            self._walking = False
             return
+        self._walking = True
         counts = await self.db.counts(self.project_id)
         outstanding = counts.get(STATUS_PENDING, 0) + counts.get(STATUS_PROCESSING, 0)
         if outstanding > MAX_ENQUEUE_PER_TICK // 2:
             return
         timestamps = targets_for_rate(cursor, end, rate, duration)
-        if not timestamps:
+        if timestamps:
+            await self._enqueue(timestamps, priority, {})
+            self._range_cursor = quantize(timestamps[-1] + 1.0 / rate)
+        else:
             self._range_cursor = end + 1.0  # span exhausted
-            return
-        await self._enqueue(timestamps, PRIORITY_IMMEDIATE, {})
-        self._range_cursor = quantize(timestamps[-1] + 1.0 / rate)
+        self._walking = self._range_cursor <= end
 
     async def _enqueue(
         self, timestamps: list[float], priority: int, project: dict[str, Any]
