@@ -3,6 +3,7 @@ import { reportPlayback, setSourceUrl, uploadSource, MAX_UPLOAD_BYTES } from '..
 import { frameAtOrBefore, shownUrl } from '../lib/frameindex'
 import { createPrefetcher } from '../lib/prefetch'
 import { useMedia, type MediaMode } from '../state/MediaContext'
+import { GapFillProgress } from '../components/GapFillProgress'
 
 const PLAYBACK_THROTTLE_MS = 500
 
@@ -38,6 +39,8 @@ export function MobileStudioView({ onGoToFaces, onOpenProjects }: MobileStudioVi
     range,
     error: mediaError,
     running,
+    filling,
+    canStop,
     previewUrl,
     mode,
     selectMode,
@@ -655,10 +658,10 @@ export function MobileStudioView({ onGoToFaces, onOpenProjects }: MobileStudioVi
         <button
           type="button"
           onClick={handleStop}
-          disabled={!running}
+          disabled={!canStop}
           className="col-span-1 flex h-12 items-center justify-center rounded-xl border border-line bg-raised text-sm font-semibold text-text transition-transform active:scale-[0.98] disabled:opacity-40"
         >
-          Stop
+          {filling ? 'Stop gap fill' : 'Stop'}
         </button>
 
         <button
@@ -670,6 +673,8 @@ export function MobileStudioView({ onGoToFaces, onOpenProjects }: MobileStudioVi
           Force Stop
         </button>
       </div>
+
+      <GapFillProgress className="rounded-2xl border border-line bg-card p-3 empty:hidden" />
 
       {/* 3. Run Mode Selection (iOS Segmented Control) */}
       <div className="rounded-2xl border border-line bg-card p-3">

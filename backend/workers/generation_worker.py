@@ -167,6 +167,7 @@ async def _process_frame(
                 ),
                 "duration": round(duration, 3),
                 "passthrough": result.passthrough,
+                "filled": bool((row or {}).get("gap_filled")),
             },
         )
     except asyncio.CancelledError:

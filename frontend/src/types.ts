@@ -179,6 +179,16 @@ export interface ComposeJob {
   error: string | null
 }
 
+/** The gap fill that runs after Stop: frames missing inside the generated
+ *  stretches. The counts outlive the run, so `active: false` with `left > 0`
+ *  means it was stopped before it finished. */
+export interface GapFillInfo {
+  active: boolean
+  total: number
+  done: number
+  left: number
+}
+
 /** GET /{id}/generation/status (generation._status). */
 export interface GenerationStatusResponse {
   project_id: string
@@ -188,6 +198,8 @@ export interface GenerationStatusResponse {
   counts: GenerationCounts
   average_duration: number | null
   recording: RecordingInfo
+  /** Null when no gap fill has run. Absent on older backends. */
+  fill?: GapFillInfo | null
 }
 
 /** POST /{id}/scheduler/start body (schemas.SchedulerStart). */
@@ -218,7 +230,14 @@ export interface PlaybackReportResponse {
  * guessing at payload shapes; anything unparseable or unknown is discarded.
  */
 export type SocketEvent =
-  | { type: 'hello'; project_id: string; running: boolean; counts: GenerationCounts }
+  | {
+      type: 'hello'
+      project_id: string
+      running: boolean
+      counts: GenerationCounts
+      fill?: GapFillInfo | null
+    }
+  | { type: 'gap_fill'; total: number; done: number; left: number }
   | { type: 'ping' }
   | { type: 'scheduler_started' }
   | { type: 'scheduler_stopped' }

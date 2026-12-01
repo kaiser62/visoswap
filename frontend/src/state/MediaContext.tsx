@@ -22,6 +22,7 @@ import {
   useMemo,
   useReducer,
   useRef,
+  useState,
   type ReactNode,
 } from 'react'
 import {
@@ -36,6 +37,7 @@ import {
 import { buildIndex, type FrameIndexEntry } from '../lib/frameindex'
 import { openProjectSocket } from '../lib/ws'
 import type {
+  GapFillInfo,
   GenerationCounts,
   GenerationStatusResponse,
   LoadStatus,
@@ -44,6 +46,10 @@ import type {
   SchedulerStartRequest,
   SocketEvent,
 } from '../types'
+
+/** How long Stop stays disabled after a gap fill begins, so the second half of
+ *  a double press does not end the fill the first half started. */
+export const FILL_ARM_DELAY_MS = 1000
 
 /** User-facing generation mode (D-07). `export` uses the range marks when an
  * end mark exists, otherwise the full video. */
@@ -61,6 +67,8 @@ export interface MediaState {
   sourceFaceId: string | null
   index: FrameIndexEntry[]
   running: boolean
+  /** The gap fill after Stop, or its final counts; null when none has run. */
+  fill: GapFillInfo | null
   fullVideoMode: boolean
   counts: GenerationCounts
   averageDuration: number | null
@@ -97,6 +105,7 @@ export type MediaAction =
       status: GenerationStatusResponse
     }
   | { type: 'RUNNING_SET'; running: boolean }
+  | { type: 'FILL_SET'; fill: GapFillInfo | null }
   | { type: 'COUNTS_UPDATED'; counts: GenerationCounts }
   | { type: 'GENERATION_FAILED' }
   | { type: 'SOCKET_STATE'; open: boolean }
@@ -120,6 +129,7 @@ export const initialMediaState: MediaState = {
   sourceFaceId: null,
   index: [],
   running: false,
+  fill: null,
   fullVideoMode: false,
   counts: { pending: 0, processing: 0, completed: 0, failed: 0, cancelled: 0 },
   averageDuration: null,
@@ -193,6 +203,7 @@ export function mediaReducer(state: MediaState, action: MediaAction): MediaState
         // whatever the previous one measured.
         coverage: action.status.running && !state.running ? NO_COVERAGE : state.coverage,
         running: action.status.running,
+        fill: action.status.fill ?? null,
         fullVideoMode: action.status.full_video_mode,
         counts: normalizeCounts(action.status.counts),
         averageDuration: action.status.average_duration,
@@ -203,7 +214,14 @@ export function mediaReducer(state: MediaState, action: MediaAction): MediaState
         ...state,
         coverage: action.running && !state.running ? NO_COVERAGE : state.coverage,
         running: action.running,
+        // The counts stay as the record of how the fill ended.
+        fill:
+          !action.running && state.fill?.active
+            ? { ...state.fill, active: false }
+            : state.fill,
       }
+    case 'FILL_SET':
+      return { ...state, fill: action.fill }
     case 'COUNTS_UPDATED':
       return { ...state, counts: normalizeCounts(action.counts) }
     case 'GENERATION_FAILED':
@@ -248,8 +266,15 @@ export function mediaReducer(state: MediaState, action: MediaAction): MediaState
 }
 
 interface MediaContextValue extends MediaState {
+  /** The run is only rendering the gaps left behind and will stop by itself. */
+  filling: boolean
+  /** Whether the ordinary Stop (or Stop gap fill) button is usable. */
+  canStop: boolean
+  /** Estimated seconds until the gap fill ends; null until it can be measured. */
+  fillSecondsLeft: number | null
   startRun: () => Promise<void>
-  /** Stop the run. `force` gives up the recorder drain for a stop that
+  /** Stop the run. The first ordinary stop fills the gaps before stopping;
+   *  a second one, during the fill, ends it. `force` gives up the recorder drain for a stop that
    *  always returns, for when a worker is wedged and the ordinary stop hangs. */
   stopRun: (options?: { force?: boolean }) => Promise<void>
   refreshStatus: () => Promise<void>
@@ -347,14 +372,22 @@ export function MediaProvider({
           dispatch({ type: 'SOCKET_STATE', open: true })
           dispatch({ type: 'RUNNING_SET', running: event.running })
           dispatch({ type: 'COUNTS_UPDATED', counts: event.counts })
+          dispatch({ type: 'FILL_SET', fill: event.fill ?? null })
           break
         case 'ping':
           break
         case 'scheduler_started':
           dispatch({ type: 'RUNNING_SET', running: true })
+          dispatch({ type: 'FILL_SET', fill: null })
           break
         case 'scheduler_stopped':
           dispatch({ type: 'RUNNING_SET', running: false })
+          break
+        case 'gap_fill':
+          dispatch({
+            type: 'FILL_SET',
+            fill: { active: true, total: event.total, done: event.done, left: event.left },
+          })
           break
         case 'seek_reprioritized':
           break
@@ -457,22 +490,68 @@ export function MediaProvider({
       return
     }
     dispatch({ type: 'PREVIEW_CLEAR' })
+    dispatch({ type: 'FILL_SET', fill: null })
     await refreshStatus()
   }, [projectId, state.mode, state.range, refreshStatus])
+
+  const filling = state.running && state.fill?.active === true
+
+  // Disabled for a moment when a fill begins; see FILL_ARM_DELAY_MS.
+  const [fillStopArmed, setFillStopArmed] = useState(false)
+  useEffect(() => {
+    if (!filling) return
+    const timer = setTimeout(() => setFillStopArmed(true), FILL_ARM_DELAY_MS)
+    return () => {
+      clearTimeout(timer)
+      setFillStopArmed(false)
+    }
+  }, [filling])
+
+  // The estimate is the rate since the first progress seen for this fill, and
+  // waits for a few frames so one slow frame cannot set it.
+  const fillSampleRef = useRef<{ done: number; at: number } | null>(null)
+  const [fillSecondsLeft, setFillSecondsLeft] = useState<number | null>(null)
+  useEffect(() => {
+    const fill = state.fill
+    if (!fill?.active) {
+      fillSampleRef.current = null
+      setFillSecondsLeft(null)
+      return
+    }
+    const sample = fillSampleRef.current
+    if (sample === null || fill.done < sample.done) {
+      fillSampleRef.current = { done: fill.done, at: Date.now() }
+      setFillSecondsLeft(null)
+    } else if (fill.done >= sample.done + 3) {
+      const elapsed = (Date.now() - sample.at) / 1000
+      setFillSecondsLeft((fill.left * elapsed) / (fill.done - sample.done))
+    }
+  }, [state.fill])
+
+  const [stopping, setStopping] = useState(false)
+  const stoppingRef = useRef(false)
+  const canStop = state.running && !stopping && (!filling || fillStopArmed)
 
   const stopRun = useCallback(
     async (options: { force?: boolean } = {}) => {
       if (!projectId) return
+      const force = options.force === true
+      // Force stop is the way out of a stop that never returns, so it never waits.
+      if (!force && stoppingRef.current) return
+      stoppingRef.current = true
+      setStopping(true)
       try {
-        await postSchedulerStop(projectId, options)
+        await postSchedulerStop(projectId, { force, fill: !force && !filling })
+        await refreshStatus()
       } catch (err) {
-        const what = options.force ? 'Force stopping' : 'Stopping'
+        const what = force ? 'Force stopping' : 'Stopping'
         dispatch({ type: 'MEDIA_ERROR', message: `${what} the run failed: ${describeError(err)}` })
-        return
+      } finally {
+        stoppingRef.current = false
+        setStopping(false)
       }
-      await refreshStatus()
     },
-    [projectId, refreshStatus],
+    [projectId, filling, refreshStatus],
   )
 
   /**
@@ -541,6 +620,7 @@ export function MediaProvider({
         await activateFace(projectId, faceId)
         dispatch({ type: 'SOURCE_FACE_SET', sourceFaceId: faceId })
         dispatch({ type: 'PREVIEW_CLEAR' })
+        dispatch({ type: 'FILL_SET', fill: null })
         // The backend throws away every frame made with the previous face, so
         // the index the overlay is drawing from now points at pictures that no
         // longer exist. Refetch it rather than let the old face keep showing.
@@ -607,6 +687,9 @@ export function MediaProvider({
   const value = useMemo<MediaContextValue>(
     () => ({
       ...state,
+      filling,
+      canStop,
+      fillSecondsLeft,
       startRun,
       stopRun,
       refreshStatus,
@@ -628,6 +711,9 @@ export function MediaProvider({
     }),
     [
       state,
+      filling,
+      canStop,
+      fillSecondsLeft,
       startRun,
       stopRun,
       refreshStatus,

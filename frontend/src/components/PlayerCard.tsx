@@ -23,6 +23,7 @@ import { reportPlayback } from '../lib/api'
 import { frameAtOrBefore, shownUrl } from '../lib/frameindex'
 import { createPrefetcher } from '../lib/prefetch'
 import { useMedia } from '../state/MediaContext'
+import { GapFillProgress } from './GapFillProgress'
 import { ModeSelector } from './ModeSelector'
 import { PreviewControls } from './PreviewControls'
 import { StudioCard } from './StudioLayout'
@@ -39,6 +40,8 @@ export function PlayerCard() {
     range,
     error: mediaError,
     running,
+    filling,
+    canStop,
     previewUrl,
     startRun,
     stopRun,
@@ -401,10 +404,10 @@ export function PlayerCard() {
             type="button"
             data-testid="btn-stop-run"
             onClick={() => void stopRun()}
-            disabled={!running}
+            disabled={!canStop}
             className="rounded border border-line bg-raised px-3 py-1.5 text-xs font-semibold text-text hover:bg-active disabled:pointer-events-none disabled:opacity-50"
           >
-            Stop
+            {filling ? 'Stop gap fill' : 'Stop'}
           </button>
           {/* Deliberately not gated on `running`: the case this exists for is a
               stop that never came back, which leaves the card's idea of the run
@@ -421,6 +424,7 @@ export function PlayerCard() {
           </button>
         </div>
       </div>
+      <GapFillProgress className="px-4 pb-3" />
       {mediaError !== null && (
         <p role="alert" className="px-4 pb-3 text-xs text-bad" data-testid="media-error">
           {mediaError}

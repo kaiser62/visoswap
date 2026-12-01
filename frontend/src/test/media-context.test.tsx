@@ -389,7 +389,7 @@ describe('media context', () => {
     await bootstrapped(fetchMock)
     fireEvent.click(screen.getByTestId('btn-stop'))
     await waitFor(() => expect(server.stopUrls).toHaveLength(1))
-    expect(server.stopUrls[0]).toBe('/api/projects/t/scheduler/stop')
+    expect(server.stopUrls[0]).toBe('/api/projects/t/scheduler/stop?fill=true')
     fireEvent.click(screen.getByTestId('btn-force-stop'))
     await waitFor(() => expect(server.stopUrls).toHaveLength(2))
     expect(server.stopUrls[1]).toBe('/api/projects/t/scheduler/stop?force=true')

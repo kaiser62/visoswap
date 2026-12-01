@@ -209,12 +209,16 @@ export function startScheduler(
  *
  * `force` skips the server's wait for workers to unwind and for the recorder
  * to drain, so the call returns even when a worker is wedged inside a model
- * call. It costs the tail of the recording — see the route's own docstring. */
+ * call. It costs the tail of the recording — see the route's own docstring.
+ *
+ * `fill` asks the server to render the missing frames first and stop by itself
+ * afterwards; the status then still reads `running`. With nothing missing it is
+ * a plain stop. A plain stop during a fill ends it. */
 export function stopScheduler(
   projectId: string,
-  options: { force?: boolean } = {},
+  options: { force?: boolean; fill?: boolean } = {},
 ): Promise<GenerationStatusResponse> {
-  const query = options.force ? '?force=true' : ''
+  const query = options.force ? '?force=true' : options.fill ? '?fill=true' : ''
   return request<GenerationStatusResponse>(
     `/api/projects/${projectId}/scheduler/stop${query}`,
     { method: 'POST' },

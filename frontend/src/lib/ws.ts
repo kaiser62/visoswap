@@ -46,6 +46,7 @@ function parseEvent(raw: unknown): SocketEvent | null {
     case 'ping':
     case 'scheduler_started':
     case 'scheduler_stopped':
+    case 'gap_fill':
     case 'seek_reprioritized':
     case 'queue_updated':
     case 'generation_started':

@@ -78,6 +78,12 @@ def test_the_worker_marks_and_unmarks_a_frame(data_dir, monkeypatch):
                 assert cache.is_passthrough(PID, key) is flag
                 done = [e for e in events if e["type"] == "generation_completed"][-1]
                 assert done["passthrough"] is flag
+                assert done["filled"] is False
+            # A gap fill's frame says so, for the client that is watching it.
+            await db.enqueue_gap_fill(PID, [1.0], 1)
+            await _run_frame(db, False, events)
+            done = [e for e in events if e["type"] == "generation_completed"][-1]
+            assert done["filled"] is True
         finally:
             await db.close()
 
