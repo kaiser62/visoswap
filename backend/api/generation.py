@@ -96,9 +96,15 @@ async def start_scheduler(
     if payload.generation_mode:
         await db.update_project(project["id"], generation_mode=payload.generation_mode)
         project["generation_mode"] = payload.generation_mode
-    if payload.full_video is not None:
-        await db.update_project(project["id"], full_video_mode=payload.full_video)
-    await scheduler.start(full_video=payload.full_video, target_range=target_range)
+    full_video = payload.full_video
+    # Clients name a generation mode only to start a run that follows the
+    # playhead. They leave `full_video` out, and inheriting it would keep the
+    # last export's whole-clip render going.
+    if full_video is None and payload.generation_mode and target_range is None:
+        full_video = False
+    if full_video is not None:
+        await db.update_project(project["id"], full_video_mode=full_video)
+    await scheduler.start(full_video=full_video, target_range=target_range)
     return await _status(project["id"], db)
 
 
