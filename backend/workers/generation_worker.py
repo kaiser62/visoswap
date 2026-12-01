@@ -171,8 +171,11 @@ async def _process_frame(
             },
         )
     except asyncio.CancelledError:
-        # Shutdown mid-flight: hand the job back so it is not lost.
-        await db.set_frame_status(project_id, ts, STATUS_PENDING)
+        # Shutdown mid-flight: hand the job back so it is not lost. A stop that
+        # drops in-flight work settles the row itself, and may already have: a
+        # forced one does not wait, so a write from here would land after it.
+        if asyncio.current_task() not in scheduler.discarded_workers:
+            await db.set_frame_status(project_id, ts, STATUS_PENDING)
         raise
     except Exception as exc:  # one frame failing must not stop the worker
         await _handle_failure(scheduler, project, ts, frame, exc)

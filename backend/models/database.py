@@ -402,6 +402,9 @@ class Database:
         Ordering: priority ascending (1 = closest to playback), then timestamp.
         When playhead is provided, frames at or ahead of playhead are preferred
         first, ordered sequentially forward.
+
+        None means nothing is eligible. Losing a row to another worker is not
+        that: the next one is picked at once.
         """
         now = time.time()
         if playhead is not None:
@@ -419,20 +422,21 @@ class Database:
                 "ORDER BY priority ASC, timestamp ASC LIMIT 1"
             )
             params = (project_id, STATUS_PENDING, now)
-        cur = await self.conn.execute(sql, params)
-        row = await cur.fetchone()
-        if row is None:
-            return None
-        ts = row["timestamp"]
-        upd = await self.conn.execute(
-            "UPDATE frames SET status = ?, attempts = attempts + 1, updated_at = ? "
-            "WHERE project_id = ? AND timestamp = ? AND status = ?",
-            (STATUS_PROCESSING, now, project_id, ts, STATUS_PENDING),
-        )
-        await self.conn.commit()
-        if not upd.rowcount:
-            return None  # lost the race; caller retries
-        return await self.get_frame(project_id, ts)
+        # Each lost row is no longer pending, so every pass has one row fewer.
+        while True:
+            cur = await self.conn.execute(sql, params)
+            row = await cur.fetchone()
+            if row is None:
+                return None
+            ts = row["timestamp"]
+            upd = await self.conn.execute(
+                "UPDATE frames SET status = ?, attempts = attempts + 1, updated_at = ? "
+                "WHERE project_id = ? AND timestamp = ? AND status = ?",
+                (STATUS_PROCESSING, now, project_id, ts, STATUS_PENDING),
+            )
+            await self.conn.commit()
+            if upd.rowcount:
+                return await self.get_frame(project_id, ts)
 
     async def set_frame_status(
         self, project_id: str, ts: float, status: str, **fields: Any

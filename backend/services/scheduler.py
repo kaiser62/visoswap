@@ -322,6 +322,8 @@ class ProjectScheduler:
         self.running = False
         self.full_video_mode = False
         self._workers: list[asyncio.Task[None]] = []
+        #: Workers stopped by a stop that drops their in-flight frame.
+        self.discarded_workers: set[asyncio.Task[Any] | None] = set()
         self._planner: asyncio.Task[None] | None = None
         self._wake = asyncio.Event()
         self._last_plan = 0.0
@@ -502,6 +504,9 @@ class ProjectScheduler:
         self._wake.set()
         closing, self._recording_close = self._recording_close, None
         tasks = [*self._workers]
+        # Before the cancel: these workers' frames are cancelled below, not requeued.
+        if force or was_filling:
+            self.discarded_workers.update(tasks)
         if self._planner:
             tasks.append(self._planner)
         for task in tasks:
