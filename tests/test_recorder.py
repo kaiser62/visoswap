@@ -668,6 +668,41 @@ def test_stopping_writes_the_generated_span_before_closing(project, tmp_path):
     assert _decodes(recorder.partial_path(project))
 
 
+def test_stopping_releases_a_writer_already_waiting_past_the_bound(project, tmp_path):
+    """Stop mid-run, with the writer caught up and parked on unfinished work.
+
+    The watermark is the first *unsettled* timestamp, so a writer that has
+    caught up waits on a frame above the last generated one. The stop bound
+    sits below that frame and cannot move the frontier past it, so nothing
+    released the writer and every such Stop sat out the full drain timeout.
+    """
+    source = _source(tmp_path, audio=False)
+    last_generated = 1.0
+    watermark = last_generated + 1 / FPS
+
+    async def run():
+        rec = _make(project, source)
+        await rec.start()
+        rec.set_frontier(watermark)
+        expected = int(last_generated * FPS) + 1
+        deadline = asyncio.get_event_loop().time() + 30
+        while rec.frames_written < expected:
+            assert asyncio.get_event_loop().time() < deadline, "pump never advanced"
+            await asyncio.sleep(0.02)
+        await asyncio.sleep(0.1)  # let it park on the first unsettled frame
+
+        await asyncio.wait_for(
+            rec.drain_to(last_generated, timeout=60.0), timeout=10.0
+        )
+        await rec.aclose()
+        return rec
+
+    rec = asyncio.run(run())
+    assert rec.frames_written == int(last_generated * FPS) + 1, rec.frames_written
+    assert recorder.partial_path(project).is_file()
+    assert _decodes(recorder.partial_path(project))
+
+
 def test_a_fully_generated_span_is_written_whole(project, tmp_path):
     """The reported symptom: a run that generated N seconds exported ~1.
 

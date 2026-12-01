@@ -610,12 +610,13 @@ class Recorder:
                 return
 
             t = index / self.fps
+            await self._await_deadline(t)
             # A stopped run is written to its bound and no further. Returning
             # here leaves the file a `.part`, which is exactly right: the
-            # recording did stop early.
-            if self._stop_after is not None and t > self._stop_after:
+            # recording did stop early. Checked after the wait, because the
+            # stop usually arrives while this frame is already being waited on.
+            if self._past_stop_bound(t):
                 return
-            await self._await_deadline(t)
 
             frame = await self._compose(t, raw)
             try:
@@ -627,6 +628,9 @@ class Recorder:
 
             self.frames_written += 1
             index += 1
+
+    def _past_stop_bound(self, t: float) -> bool:
+        return self._stop_after is not None and t > self._stop_after
 
     async def _await_deadline(self, t: float) -> None:
         """Hold at `t` until every job at or below `t` has settled.
@@ -643,7 +647,11 @@ class Recorder:
         watermark clears `t` the frame is committed with whatever exists, so a
         slow backend delays the recording but never deadlocks it.
         """
-        while not self._finished and t >= self._frontier:
+        while (
+            not self._finished
+            and t >= self._frontier
+            and not self._past_stop_bound(t)
+        ):
             self._advance.clear()
             try:
                 await asyncio.wait_for(self._advance.wait(), timeout=2.0)
