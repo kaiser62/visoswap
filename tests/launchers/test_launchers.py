@@ -580,7 +580,27 @@ def test_api_only_without_a_key_is_refused_before_the_vm_is_touched(tmp_path, mo
                       {"VISOSWAP_HOSTNAME": "h.example.org", "CF_TUNNEL_TOKEN": TOKEN},
                       co.rep, co.run, co, home=tmp_path / "h")
         assert "--no-webui needs an access key" in str(e.value)
-    assert "start" not in touched
+    # colab.env off, no flag: refused before a GPU session is even asked for
+    co.ensure_session = lambda *a: touched.append("session")
+    with pytest.raises(C.LaunchError) as e:
+        CL.launch(CL.build_parser().parse_args(["--yes", "--no-clipboard"]), {"VISOSWAP_WEBUI": "off"},
+                  co.rep, co.run, co, home=tmp_path / "h")
+    assert "--no-webui needs an access key" in str(e.value)
+    assert "start" not in touched and "session" not in touched
+
+
+@pytest.mark.parametrize("held,stage,warns", [(None, "session", True), ("vs", "probe", True), (None, "preflight", False)])
+def test_ctrl_c_warns_that_a_gpu_may_be_billing(tmp_path, monkeypatch, capsys, held, stage, warns):
+    monkeypatch.setenv("VISOSWAP_HOME", str(tmp_path / "h"))
+
+    def interrupted(args, cfg, rep, run, co, **kw):
+        co.held, co.stage = held, stage
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(CL, "launch", interrupted)
+    assert CL.main(["--yes", "--no-clipboard"]) == 130
+    out = capsys.readouterr()
+    assert ("GPU session" in out.out + out.err) is warns
 
 
 def test_restart_with_no_webui_reaches_the_start_step(tmp_path, monkeypatch):

@@ -156,6 +156,10 @@ def download_file(model_name: str, file_path: str, correct_hash: str, url: str) 
 
     print(f"\nDownloading {model_name} from {url}")
 
+    # Only a verified file may carry the real name: the fast start-up check accepts any non-empty one.
+    part = file_path + ".part"
+    Path(part).unlink(missing_ok=True)
+
     binary = _aria2c()
     max_attempts = 3
     attempt = 1
@@ -165,20 +169,20 @@ def download_file(model_name: str, file_path: str, correct_hash: str, url: str) 
             # Fall back inside the same attempt, not on the next one: aria2 can fail for
             # reasons a plain GET survives (a proxy that refuses parallel ranges, a server
             # that caps connections), and burning an attempt to learn that is wasted time.
-            if not binary or not _download_aria2(binary, url, file_path, model_name, 0):
-                _download_stream(url, file_path, model_name)
+            if not binary or not _download_aria2(binary, url, part, model_name, 0):
+                _download_stream(url, part, model_name)
 
             # Verify file integrity. This runs for the aria2 path too: a parallel
             # download that silently lost a range still produces a file of the right
             # size often enough that only the hash can be trusted.
-            if Path(file_path).is_file() and check_file_integrity(file_path, correct_hash):
+            if Path(part).is_file() and check_file_integrity(part, correct_hash):
+                os.replace(part, file_path)
                 print("File integrity verified successfully!")
                 print(f"File saved at: {file_path}")
                 return True
 
             print(f"Integrity check failed for {file_path}. Retrying download (Attempt {attempt}/{max_attempts})...")
-            if Path(file_path).is_file():
-                os.remove(file_path)
+            Path(part).unlink(missing_ok=True)
             attempt += 1
         except requests.exceptions.Timeout:
             print("Connection timed out! Retrying download...")
@@ -187,5 +191,6 @@ def download_file(model_name: str, file_path: str, correct_hash: str, url: str) 
             print(f"An error occurred during download: {e}")
             attempt += 1
 
+    Path(part).unlink(missing_ok=True)
     print(f"Failed to download {model_name} after {max_attempts} attempts.")
     return False

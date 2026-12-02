@@ -783,3 +783,13 @@ def test_reaching_the_end_of_the_source_finalizes_without_a_stop(project, tmp_pa
     asyncio.run(run())
     assert not recorder.partial_path(project).exists()
     assert _decodes(recorder.output_path(project))
+
+
+def test_finish_alone_does_not_promote_a_cut_off_recording(project, tmp_path):
+    # `finish()` says no more frames are coming, not that the source was read to its end.
+    rec = _make(project, tmp_path / "source.mp4")
+    rec.working.parent.mkdir(parents=True, exist_ok=True)
+    rec.working.write_bytes(b"partial")
+    rec.finish()
+    rec._promote()
+    assert rec.working.exists() and not rec.finished.exists()

@@ -246,6 +246,7 @@ class Recorder:
         self._stderr: asyncio.Task[None] | None = None
         self._frontier = 0.0
         self._finished = False
+        self._eof = False  # source read to its end; `_finished` only says no more frames are coming
         # Set at stop time: the last timestamp worth writing. None means "to the
         # end of the source", which is what a run that completes does.
         self._stop_after: float | None = None
@@ -499,7 +500,7 @@ class Recorder:
         log.info(
             "[RECORDER] project=%s closed written=%d substituted=%d status=%s",
             self.project_id, self.frames_written, self.frames_substituted,
-            "complete" if self._finished else "partial",
+            "complete" if self._eof else "partial",
         )
 
     def _promote(self) -> None:
@@ -510,7 +511,7 @@ class Recorder:
         user) that the recording stopped early.
         """
         part = self.working
-        if not self._finished or not part.exists() or part.stat().st_size == 0:
+        if not self._eof or not part.exists() or part.stat().st_size == 0:
             return
         part.replace(self.finished)
 
@@ -603,7 +604,7 @@ class Recorder:
                 )
             except asyncio.IncompleteReadError:
                 # Clean end of the source video.
-                self._finished = True
+                self._finished = self._eof = True
                 return
             except asyncio.TimeoutError:
                 log.warning("[RECORDER] project=%s decoder stalled", self.project_id)

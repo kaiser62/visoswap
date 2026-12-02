@@ -836,6 +836,12 @@ def store_cf_token(args, cfg, rep) -> dict:
 
 def launch(args, cfg, rep, run, co: Colab, fetch=vs_cf.default_fetch, home=None) -> dict:
     check_config_extra_models(args, cfg)
+    # before any GPU is requested; colab.env can turn the web UI off as well as the flag
+    if settings_overrides(args, cfg)["webui"] is False and (getattr(args, "no_api_key", False)
+                                or not (getattr(args, "api_key_file", None) or cfg.get("VISOSWAP_API_KEY_FILE"))):
+        raise LaunchError(
+            "--no-webui needs an access key: the VM would serve an API with no UI and no key",
+            "pass --api-key-file ~/.visoswap/api_key (mode 600), or leave the web UI on")
     co.stage = "preflight"
     rep.step("Preflight: Colab CLI, login, compute units")
     preflight(args, cfg, rep, run, co)
@@ -864,11 +870,6 @@ def launch(args, cfg, rep, run, co: Colab, fetch=vs_cf.default_fetch, home=None)
     healthy = bool(url and co.health(url))
     knobs = args.concurrency is not None or args.profile is not None or args.extra_models is not None or args.webui is not None
     # an explicit key change, or a configured key the running backend does not enforce, needs a uvicorn restart
-    if args.webui is False and (getattr(args, "no_api_key", False)
-                                or not (getattr(args, "api_key_file", None) or cfg.get("VISOSWAP_API_KEY_FILE"))):
-        raise LaunchError(
-            "--no-webui needs an access key: the VM would serve an API with no UI and no key",
-            "pass --api-key-file ~/.visoswap/api_key (mode 600), or leave the web UI on")
     key_change = bool(getattr(args, "api_key_file", None) or getattr(args, "no_api_key", False)
                       or (cfg.get("VISOSWAP_API_KEY_FILE") and healthy and auth_state(url) != "required"))
     knobs = knobs or key_change
@@ -1258,7 +1259,13 @@ def main(argv=None) -> int:
                    **({"checks": [c.as_dict() for c in e.checks]} if hasattr(e, "checks") else {}))
         return 1
     except KeyboardInterrupt:
-        rep.result(False, error="interrupted", next="re-run; every step is idempotent")
+        note = "re-run; every step is idempotent"
+        if not (args.check or args.status or args.logs or args.quota or args.down):
+            note = billing_note(LaunchError("interrupted", note), co.held)
+            # an interrupted allocation can still land, so warn even though no session is held yet
+            if not co.held and getattr(co, "stage", "") == "session":
+                note += ". A GPU session may still have been assigned: check `colab sessions`, or --down"
+        rep.result(False, error="interrupted", next=note)
         return 130
 
 

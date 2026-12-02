@@ -62,7 +62,7 @@ def test_the_resume_journal_is_removed(tmp_path, monkeypatch):
     _fake_aria2(tmp_path, monkeypatch)
     dest = tmp_path / "m.onnx"
     downloader.download_file("m", str(dest), _hash(GOOD), URL)
-    assert not (tmp_path / "m.onnx.aria2").exists()
+    assert not list(tmp_path.glob("*.aria2"))
 
 
 def test_a_parallel_download_is_still_hash_verified(tmp_path, monkeypatch):
@@ -139,3 +139,16 @@ def test_a_host_with_no_package_manager_still_downloads(tmp_path, monkeypatch):
     # macOS/Windows/minimal images: no apt, no brew, no winget. Falling back is not a failure.
     monkeypatch.setattr(downloader.shutil, "which", lambda name: None)
     assert downloader._aria2c() is None
+
+
+def test_a_download_that_keeps_dropping_leaves_nothing_under_the_real_name(tmp_path, monkeypatch):
+    # The fast start-up check accepts any non-empty file, so a half download must not be one.
+    monkeypatch.setattr(downloader, "_aria2c", lambda: None)
+
+    def half_then_drop(url, file_path, model_name):
+        Path(file_path).write_bytes(GOOD[:3])
+        raise OSError("connection reset")
+
+    monkeypatch.setattr(downloader, "_download_stream", half_then_drop)
+    assert downloader.download_file("m", str(tmp_path / "m.onnx"), _hash(GOOD), URL) is False
+    assert list(tmp_path.iterdir()) == []
