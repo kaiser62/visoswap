@@ -147,7 +147,7 @@ def test_every_vendored_module_imports_without_qt(engine_python):
         "exit code: {}\nprobe output: {}\n{}\n".format(code, out, covered)
         + _interpreter_hint(engine_python)
     )
-    assert out.splitlines()[-1] == "CLEAN", (
+    assert "CLEAN" in out.splitlines(), (  # a library may print after it
         "probe exited 0 but did not report CLEAN: {}".format(out)
     )
 

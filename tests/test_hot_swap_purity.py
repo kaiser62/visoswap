@@ -25,6 +25,7 @@ deterministically. Export/copy behaviour is covered by ``tests/test_recorder``.
 from __future__ import annotations
 
 import io
+import os
 import subprocess
 import time
 
@@ -112,7 +113,7 @@ def client(monkeypatch, tmp_path):
 
     built: list[tuple[FaceMarkerGenerator, dict]] = []
 
-    def factory(project: dict, timeout: float, worker_index: int = 0):
+    def factory(project: dict, timeout: float, worker_index: int = 0, pooled: bool = False):
         # Snapshot the project row at construction: the worker pool unbinds
         # every generator on shutdown, so by assertion time `_bound` is None
         # and the freshness claim has to be judged from what each instance
@@ -449,12 +450,14 @@ def test_releasing_deletes_what_it_can_and_names_what_it_cannot(client, tmp_path
 
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["removed"] == 1
-    assert body["held"] == ["output.mp4"]
+    # Only Windows refuses to unlink an open file; POSIX takes both at once.
+    windows = os.name == "nt"
+    assert body["removed"] == (1 if windows else 2)
+    assert body["held"] == (["output.mp4"] if windows else [])
 
     # Closed now, so a second press finishes the job.
     again = c.post(f"/api/projects/{project_id}/recording/release").json()
-    assert again["removed"] == 1
+    assert again["removed"] == (1 if windows else 0)
     assert again["held"] == []
     assert again["recording"]["available"] is False
 

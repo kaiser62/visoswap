@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import subprocess
 from datetime import datetime
@@ -172,6 +173,7 @@ def test_clear_output_removes_both_the_finished_and_partial_files(project):
     assert not recorder.partial_path(project).exists()
 
 
+@pytest.mark.skipif(os.name != "nt", reason="only Windows refuses to unlink an open file")
 def test_a_recording_another_process_holds_open_is_kept_not_raised_on(project):
     """Windows will not unlink an open file, and the commonest holder is this
     app serving the last take to a player. A run must not fail over that."""

@@ -4,6 +4,7 @@ Upstream, the processor tree reaches back into the Qt main window for settings,
 detected faces, model metadata and two toggle-button states. Fifteen distinct
 attributes across three files. Eight of them die with ``video_processor.py``,
 which VisoSwap drops whole; the remaining seven are carried here as plain data.
+``detect_key`` was added later and replaces none of them.
 
 The full enumeration, with per-file line evidence and a kept/dropped verdict for
 each attribute, lives in
@@ -14,7 +15,7 @@ This module is project-authored, not vendored from VisoMaster, so it carries no
 attribution header -- ``tests/test_vendor_headers.py`` exempts it explicitly.
 
 **Do not add fields casually.** ``tests/test_context_surface.py`` pins the field
-set at exactly seven names. That test is the thing standing between this object
+set exactly. That test is the thing standing between this object
 and the god object it replaced; widening the surface is meant to cost a reviewed
 edit to a test, not a one-line addition to a dataclass.
 """
@@ -35,7 +36,7 @@ __all__ = ["EngineContext"]
 class EngineContext:
     """Everything the engine needs from its caller, and nothing else.
 
-    Every field replaces a ``main_window.<attr>`` read in the vendored code.
+    Every field but ``detect_key`` replaces a ``main_window.<attr>`` read.
     No field is, holds, or constructs a Qt object.
     """
 
@@ -74,3 +75,8 @@ class EngineContext:
 
     #: Replaces ``main_window.editFacesButton.isChecked()``. Same reasoning.
     edit_faces_enabled: bool = False
+
+    #: Identity of the bound target video, ``(realpath, mtime_ns)``. Set by
+    #: ``Engine`` and read by ``frame_worker`` to key shared detections.
+    #: Project-authored; it replaces no ``main_window`` attribute.
+    detect_key: Optional[tuple[str, int]] = None

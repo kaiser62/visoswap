@@ -193,3 +193,7 @@ One thing, minor and in the plan's own prose rather than in the measurement:
 Everything else the plan predicted held exactly: the 15-attribute total, all three per-file
 breakdowns, the eight emission lines, the three dialog lines, and the two kept reads at 150
 and 159.
+
+## Added after phase 01
+
+`detect_key`: identity of the bound target video, `(realpath, mtime_ns)`. Set by `Engine`, read by `frame_worker` to key shared detections. Replaces no `main_window` attribute.

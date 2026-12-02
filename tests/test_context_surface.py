@@ -1,8 +1,8 @@
-"""``EngineContext`` carries exactly seven fields. This is what pins that.
+"""``EngineContext`` carries exactly eight fields. This is what pins that.
 
 VisoMaster's processor tree reaches into the Qt main window for fifteen distinct
 attributes. ``EngineContext`` replaces that god object with seven fields of plain
-data -- and the only thing keeping it seven is this file.
+data -- and the only thing keeping it that small is this file.
 
 That matters more than it looks. A context object with no enforced boundary is
 how the god object comes back: one field at a time, each individually reasonable,
@@ -26,7 +26,7 @@ from visoswap.processors.context import EngineContext
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-#: The seven attributes that survive the ``main_window`` cull, per
+#: The seven attributes that survive the ``main_window`` cull (plus one), per
 #: ``.planning/phases/01-vendor-the-engine-strip-qt/01-CONTEXT-SURFACE.md``.
 #: The other eight die with ``video_processor.py``, which is never vendored.
 EXPECTED_FIELDS = frozenset(
@@ -38,6 +38,8 @@ EXPECTED_FIELDS = frozenset(
         "dfm_models_data",
         "swap_faces_enabled",
         "edit_faces_enabled",
+        # Not from main_window: detection-cache identity, added after phase 01.
+        "detect_key",
     }
 )
 
