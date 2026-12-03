@@ -793,3 +793,28 @@ def test_finish_alone_does_not_promote_a_cut_off_recording(project, tmp_path):
     rec.finish()
     rec._promote()
     assert rec.working.exists() and not rec.finished.exists()
+
+
+def test_a_decoder_that_dies_mid_video_is_not_promoted(project, tmp_path):
+    source = _source(tmp_path)
+    _write_generated(project, [0.0])
+
+    async def run():
+        stop_at = 3.0
+        rec = _make(project, source)
+        await rec.start()
+        rec.set_frontier(stop_at)
+        deadline = asyncio.get_event_loop().time() + 30
+        while rec.frames_written < int(stop_at * FPS):
+            assert asyncio.get_event_loop().time() < deadline, "pump never advanced"
+            await asyncio.sleep(0.02)
+        assert rec._decoder.returncode is None, "decoder already done, nothing to kill"
+        rec._decoder.kill()
+        rec.finish()
+        await asyncio.wait_for(rec._pump, timeout=120)
+        await rec.aclose()
+
+    asyncio.run(run())
+
+    assert recorder.partial_path(project).is_file()
+    assert not recorder.output_path(project).exists()

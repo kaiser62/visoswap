@@ -603,8 +603,16 @@ class Recorder:
                     stdout.readexactly(self.frame_bytes), timeout=READ_TIMEOUT
                 )
             except asyncio.IncompleteReadError:
-                # Clean end of the source video.
-                self._finished = self._eof = True
+                # End of the stream, but a crashed decoder ends it too: only exit 0 means
+                # the source was read through.
+                self._finished = True
+                try:
+                    code = await asyncio.wait_for(self._decoder.wait(), timeout=READ_TIMEOUT)
+                except asyncio.TimeoutError:
+                    code = None
+                self._eof = code == 0
+                if not self._eof:
+                    log.warning("[RECORDER] project=%s decoder failed exit=%s", self.project_id, code)
                 return
             except asyncio.TimeoutError:
                 log.warning("[RECORDER] project=%s decoder stalled", self.project_id)
